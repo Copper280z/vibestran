@@ -1,8 +1,10 @@
 #pragma once
 // include/elements/midside_nodes.hpp
-// Omitted midside grids of the quadratic solids (CTETRA10, CHEXA20).
+// Omitted midside grids of the quadratic solids (CTETRA10, CHEXA20,
+// CPENTA15; edge tables kTetra10Edges here, kHexa20Edges in hexa20_shape.hpp
+// and kPenta15Edges in penta15_shape.hpp).
 //
-// Nastran lets any midside grid of a CTETRA or CHEXA be left blank; the
+// Nastran lets any midside grid of a CTETRA, CHEXA or CPENTA be left blank; the
 // parser stores it as NodeId{0}.  The element then interpolates that edge
 // linearly: the omitted grid's shape function is folded into its two corners
 // (N_a += N_m / 2, N_b += N_m / 2, N_m = 0), which keeps the partition of

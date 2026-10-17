@@ -131,8 +131,9 @@ void mark_element_dofs(const ElementData &elem, const Model &model,
   case ElementType::CTETRA4:
   case ElementType::CTETRA10:
   case ElementType::CPENTA6:
+  case ElementType::CPENTA15:
     for (NodeId nid : elem.nodes)
-      if (nid.value != 0) // NodeId{0}: an omitted CTETRA10/CHEXA20 midside grid
+      if (nid.value != 0) // NodeId{0}: an omitted CTETRA10/CHEXA20/CPENTA15 midside grid
         mark_basic_translations(node_masks[nid]);
     break;
   case ElementType::CELAS1:
@@ -393,6 +394,7 @@ sure_blocks(const ElementData &elem, const Model &model,
   case ElementType::CTETRA4:
   case ElementType::CTETRA10:
   case ElementType::CPENTA6:
+  case ElementType::CPENTA15:
     return {.translation = true, .rotation = false};
   case ElementType::CQUAD4:
   case ElementType::CTRIA3: {

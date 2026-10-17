@@ -356,6 +356,7 @@ enum class ElementType {
   CTETRA4,
   CTETRA10,
   CPENTA6,
+  CPENTA15,
   CBAR,
   CBEAM,
   CROD,

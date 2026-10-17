@@ -16,6 +16,7 @@
 #include "elements/solid_elements.hpp"
 #include "elements/solid_hexa8.hpp"
 #include "elements/solid_hexa20.hpp"
+#include "elements/solid_penta15.hpp"
 #include "elements/midside_nodes.hpp"
 #include "io/system_dump.hpp"
 #include "assembly_parallel.hpp"
@@ -47,7 +48,8 @@ std::vector<std::pair<NodeId, int>> local_dof_identity(const ElementData &elem,
                      elem.type == ElementType::CHEXA20 ||
                      elem.type == ElementType::CTETRA4 ||
                      elem.type == ElementType::CTETRA10 ||
-                     elem.type == ElementType::CPENTA6;
+                     elem.type == ElementType::CPENTA6 ||
+                     elem.type == ElementType::CPENTA15;
   std::vector<std::pair<NodeId, int>> result;
   if (scalar) {
     for (const ScalarConnectionDof &dof :
@@ -851,6 +853,7 @@ void LinearStaticSolver::apply_inertial_loads(const Model &model,
     case ElementType::CTETRA4:
     case ElementType::CTETRA10:
     case ElementType::CPENTA6:
+    case ElementType::CPENTA15:
       for (size_t i = 0; i < elem_data.nodes.size(); ++i) {
         const Vec3 a = nodal_accels[elem_data.nodes[i]];
         accel(3 * static_cast<int>(i) + 0) = a.x;
@@ -1084,6 +1087,7 @@ void subtract_spc_inertial_loads(const Model &model, const SubCase &sc,
     case ElementType::CTETRA4:
     case ElementType::CTETRA10:
     case ElementType::CPENTA6:
+    case ElementType::CPENTA15:
       for (size_t i = 0; i < elem_data.nodes.size(); ++i) {
         const Vec3 a = nodal_accels[elem_data.nodes[i]];
         accel(3 * static_cast<int>(i) + 0) = a.x;
@@ -1248,7 +1252,7 @@ LinearStaticSolver::GridForceOutput LinearStaticSolver::compute_grid_forces(
       for (int li = 0; li < ndof; ++li) {
         const auto [nid, comp] = identity[static_cast<size_t>(li)];
         if (is_omitted_grid(nid))
-          continue; // an omitted midside grid of a CTETRA10/CHEXA20
+          continue; // an omitted midside grid of a CTETRA10/CHEXA20/CPENTA15
         chunk.terms.push_back({grid_index.at(nid), comp, fe(li)});
         if (want_gp)
           per_grid[nid][static_cast<size_t>(comp)] += fe(li);
@@ -1701,7 +1705,8 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
                elem_data.type == ElementType::CHEXA20 ||
                elem_data.type == ElementType::CTETRA4 ||
                elem_data.type == ElementType::CTETRA10 ||
-               elem_data.type == ElementType::CPENTA6) {
+               elem_data.type == ElementType::CPENTA6 ||
+               elem_data.type == ElementType::CPENTA15) {
       SolidStress ss;
       ss.eid   = elem_data.id;
       ss.etype = elem_data.type;
@@ -1973,6 +1978,26 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
         center.eps = points[0].strain;
         center.sigma = points[0].stress;
         for (size_t n = 0; n < 8; ++n) {
+          ss.nodal.push_back(make_solid_stress_point(elem_data.nodes[n], points[n + 1].stress));
+          if (want_strain)
+            strain.nodal.push_back(
+                make_solid_strain_point(elem_data.nodes[n], points[n + 1].strain));
+        }
+      } else if (elem_data.type == ElementType::CPENTA15) {
+        // The element's assumed-strain operator at the centre and corners.
+        std::array<double, 15> temps{};
+        for (size_t n = 0; n < 15; ++n) {
+          const auto it = nodal_temps_rec.find(elem_data.nodes[n]);
+          temps[n] = (it != nodal_temps_rec.end()) ? it->second : mat_.ref_temp;
+        }
+        const SolidPenta15 penta(elem_data.id, elem_data.pid,
+                                 element_node_array<15>(elem_data.nodes), model);
+        const auto points = penta.recover(
+            std::span<const double>(ue.data(), static_cast<size_t>(ue.size())), temps,
+            mat_.ref_temp);
+        center.eps = points[0].strain;
+        center.sigma = points[0].stress;
+        for (size_t n = 0; n < 6; ++n) {
           ss.nodal.push_back(make_solid_stress_point(elem_data.nodes[n], points[n + 1].stress));
           if (want_strain)
             strain.nodal.push_back(

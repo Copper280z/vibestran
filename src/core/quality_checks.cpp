@@ -63,6 +63,7 @@ static const char* element_type_name(ElementType t) {
     case ElementType::CTETRA4: return "CTETRA4";
     case ElementType::CTETRA10:return "CTETRA10";
     case ElementType::CPENTA6: return "CPENTA6";
+    case ElementType::CPENTA15:return "CPENTA15";
     case ElementType::CBAR:    return "CBAR";
     case ElementType::CBEAM:   return "CBEAM";
     case ElementType::CROD:    return "CROD";

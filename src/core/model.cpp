@@ -35,6 +35,7 @@ bool element_requires_property(const ElementType type) {
     case ElementType::CTETRA4:
     case ElementType::CTETRA10:
     case ElementType::CPENTA6:
+    case ElementType::CPENTA15:
     case ElementType::CBAR:
     case ElementType::CBEAM:
     case ElementType::CROD:
@@ -70,6 +71,7 @@ bool element_supports_thermal_conduction(const ElementType type) {
     case ElementType::CTETRA4:
     case ElementType::CTETRA10:
     case ElementType::CPENTA6:
+    case ElementType::CPENTA15:
     case ElementType::CBAR:
     case ElementType::CBEAM:
     case ElementType::CROD:
@@ -145,10 +147,11 @@ void Model::validate() const {
     }
 
     // Check all element nodes exist.  NodeId{0} is the "absent midnode"
-    // placeholder for variable-noded CTETRA10/CHEXA20 (allowed only on those
-    // element types).
+    // placeholder for variable-noded CTETRA10/CHEXA20/CPENTA15 (allowed only
+    // on those element types).
     const auto allows_absent_midnodes = [](ElementType t) {
-        return t == ElementType::CTETRA10 || t == ElementType::CHEXA20;
+        return t == ElementType::CTETRA10 || t == ElementType::CHEXA20 ||
+               t == ElementType::CPENTA15;
     };
     for (const auto& elem : elements) {
         auto missing_node = std::find_if(elem.nodes.begin(), elem.nodes.end(),

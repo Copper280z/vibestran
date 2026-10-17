@@ -1196,6 +1196,51 @@ TEST(BdfParser, Ctetra4NodesStillCtetra4) {
     ASSERT_EQ(m.elements[0].nodes.size(), 4u);
 }
 
+TEST(BdfParser, CpentaWithMidsideGridsIsCpenta15AndKeepsBlankSlots) {
+    // 15 slots in small field over two continuations; G8 and G12 blank.
+    // The element is a CPENTA15 with NodeId{0} in the omitted slots, so
+    // every later slot keeps its position (G13 stays the G4-G5 midside).
+    const std::string bdf =
+        "BEGIN BULK\n"
+        "CPENTA         7       1       1       2       3       4       5       6\n"
+        "+             11              13      14      15              17      18\n"
+        "+             19\n"
+        "CPENTA         8       1       1       2       3       4       5       6\n"
+        "ENDDATA\n";
+    Model m = BdfParser::parse_string(bdf);
+    ASSERT_EQ(m.elements.size(), 2u);
+    const ElementData& e = m.elements[0];
+    EXPECT_EQ(e.type, ElementType::CPENTA15);
+    ASSERT_EQ(e.nodes.size(), 15u);
+    const std::array<int, 15> expected{1, 2, 3, 4, 5, 6, 11, 0, 13, 14, 15, 0, 17, 18, 19};
+    for (std::size_t i = 0; i < 15; ++i)
+        EXPECT_EQ(e.nodes[i].value, expected[i]) << "G" << i + 1;
+    EXPECT_EQ(m.elements[1].type, ElementType::CPENTA6);
+    EXPECT_EQ(m.elements[1].nodes.size(), 6u);
+}
+
+TEST(BdfParser, CpentaWithoutACornerOrWithExtraGridsIsRejected) {
+    EXPECT_THROW((void)BdfParser::parse_string(
+                     "BEGIN BULK\nCPENTA,1,1,1,2,,4,5,6\n,7\nENDDATA\n"),
+                 ParseError);
+    EXPECT_THROW((void)BdfParser::parse_string(
+                     "BEGIN BULK\nCPENTA,1,1,1,2,3,4,5,6\n,7,8,9,10,11,12,13,14\n,15,16\nENDDATA\n"),
+                 ParseError);
+}
+
+TEST(BdfParser, Pload4OnATriangularCpentaFaceLeavesG34Blank) {
+    // Nastran selects a CPENTA triangle by G1 alone.  G3/G4 without G1 is
+    // still an error.
+    Model m = BdfParser::parse_string("BEGIN BULK\nPLOAD4,5,17,8.0,,,,101\nENDDATA\n");
+    ASSERT_EQ(m.loads.size(), 1u);
+    const Pload4Load& pl = std::get<Pload4Load>(m.loads[0]);
+    ASSERT_TRUE(pl.face_node1.has_value());
+    EXPECT_EQ(pl.face_node1->value, 101);
+    EXPECT_FALSE(pl.face_node34.has_value());
+    EXPECT_THROW((void)BdfParser::parse_string("BEGIN BULK\nPLOAD4,5,17,8.0,,,,,104\nENDDATA\n"),
+                 ParseError);
+}
+
 TEST(BdfParser, ShellFormulationParamsAreKeptButDoNotChangeTheShell) {
     // PARAM,SHELLFORM (vibestran's former switch) and MYSTRAN's QUAD4TYP are
     // accepted and recorded, but every CQUAD4 is MITC4+/D: two decks that

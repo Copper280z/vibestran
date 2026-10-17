@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <format>
 #include <sstream>
 #include <string_view>
 
@@ -901,6 +902,59 @@ TEST(ThermalSteady, CPenta6_StackedBar1DConduction) {
     EXPECT_NEAR(ef->q[0], 0.0, 1e-9);
     EXPECT_NEAR(ef->q[1], 0.0, 1e-9);
     EXPECT_NEAR(ef->q[2], 100.0, 1e-9) << "element " << eid;
+  }
+}
+
+// ── CPENTA15 ───────────────────────────────────────────────────────────────
+
+namespace {
+
+/// The unit cube as two CPENTA15 (the square split along its diagonal
+/// G1-G3, extruded in z), k = 1, QVOL 8, T = 0 on x = 0 and x = 1, the other
+/// faces insulated.  `omit_vertical` leaves the four vertical-edge midside
+/// grids out.
+std::string cpenta15_bar_deck(bool omit_vertical) {
+  std::ostringstream bdf;
+  bdf << "SOL 153\nCEND\nSUBCASE 1\n  LOAD = 2\n  SPC = 1\n  FLUX = ALL\n"
+      << "BEGIN BULK\nMAT4,1,1.0\nPSOLID,1,1\n";
+  struct N { int id; double x, y, z; };
+  std::vector<N> grids{{1, 0, 0, 0},     {2, 1, 0, 0},     {3, 1, 1, 0},   {4, 0, 1, 0},
+                       {5, 0, 0, 1},     {6, 1, 0, 1},     {7, 1, 1, 1},   {8, 0, 1, 1},
+                       {11, 0.5, 0, 0},  {12, 1, 0.5, 0},  {13, 0.5, 1, 0}, {14, 0, 0.5, 0},
+                       {15, 0.5, 0.5, 0}, {21, 0.5, 0, 1}, {22, 1, 0.5, 1}, {23, 0.5, 1, 1},
+                       {24, 0, 0.5, 1},  {25, 0.5, 0.5, 1}};
+  if (!omit_vertical)
+    for (int k = 0; k < 4; ++k)
+      grids.push_back({31 + k, grids[static_cast<size_t>(k)].x, grids[static_cast<size_t>(k)].y, 0.5});
+  for (const auto &g : grids) {
+    bdf << std::format("GRID,{},,{:#},{:#},{:#}\n", g.id, g.x, g.y, g.z);
+    if (g.x == 0.0 || g.x == 1.0)
+      bdf << "SPC,1," << g.id << ",0,0.0\n";
+  }
+  const auto v = [&](int id) { return omit_vertical ? std::string() : std::to_string(id); };
+  bdf << "CPENTA,1,1,1,2,3,5,6,7\n,11,12,15," << v(31) << "," << v(32) << "," << v(33)
+      << ",21,22\n,25\n"
+      << "CPENTA,2,1,1,3,4,5,7,8\n,15,13,14," << v(31) << "," << v(33) << "," << v(34)
+      << ",25,23\n,24\n"
+      << "QVOL,2,8.0,,1,2\nENDDATA\n";
+  return bdf.str();
+}
+
+} // namespace
+
+TEST(ThermalSteady, CPenta15_QuadraticFieldIsExactWithAndWithoutVerticalMidsides) {
+  // The exact solution T = 4 x (1 - x) is quadratic in x and constant in
+  // z, so it lies in the element space, also with the vertical-edge midside
+  // grids omitted (those edges become linear, and T is constant along
+  // them): T = 1 at every grid on x = 0.5 (bottom, top and diagonal
+  // midsides), and the centroid flux q_x = -k dT/dx = -4 (1 - 2 x) at
+  // x = 2/3 and 1/3.
+  for (bool omit : {false, true}) {
+    const auto r = run_thermal(cpenta15_bar_deck(omit));
+    for (int id : {11, 13, 15, 21, 23, 25})
+      EXPECT_NEAR(temp_at(r, id), 1.0, 1e-10) << "grid " << id << " omit " << omit;
+    EXPECT_NEAR(flux_x_of(r, 1), 4.0 / 3.0, 1e-9) << "omit " << omit;
+    EXPECT_NEAR(flux_x_of(r, 2), -4.0 / 3.0, 1e-9) << "omit " << omit;
   }
 }
 

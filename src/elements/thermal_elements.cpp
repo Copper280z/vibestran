@@ -5,6 +5,7 @@
 
 #include "elements/thermal_elements.hpp"
 #include "elements/hexa20_shape.hpp"
+#include "elements/penta15_shape.hpp"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <variant>
 
 namespace vibestran {
@@ -565,6 +567,49 @@ struct Penta6Shape {
   return v;
 }
 
+// ── Penta15 shape functions (Nastran CPENTA15 grid order) ─────────────────
+// elements/penta15_shape.hpp, shared with the structural element.
+struct Penta15Shape {
+  std::array<double, 15> N{}, dN0{}, dN1{}, dN2{};
+};
+
+[[nodiscard]] Penta15Shape penta15_shape(double L1, double L2, double zeta) {
+  const Penta15ShapeData d = penta15_shape_functions(L1, L2, zeta);
+  Penta15Shape s;
+  for (std::size_t a = 0; a < 15; ++a) {
+    s.N[a] = d.N[a];
+    s.dN0[a] = d.dN[a][0];
+    s.dN1[a] = d.dN[a][1];
+    s.dN2[a] = d.dN[a][2];
+  }
+  return s;
+}
+
+[[nodiscard]] std::vector<std::array<double, 4>> penta15_gauss() {
+  // 7-point degree-5 triangle rule x 3-point Gauss in zeta: exact for the
+  // conductance B'kB of an affine wedge (degree 2 in L, 4 in zeta) and the
+  // volumetric load.  Weights sum to the reference volume 1.
+  const double r = std::sqrt(15.0);
+  const double a1 = (6.0 - r) / 21.0, a2 = (6.0 + r) / 21.0;
+  const double w1 = (155.0 - r) / 2400.0, w2 = (155.0 + r) / 2400.0;
+  const std::array<std::array<double, 3>, 7> tri{{{1.0 / 3.0, 1.0 / 3.0, 9.0 / 80.0},
+                                                  {a1, a1, w1},
+                                                  {1.0 - 2.0 * a1, a1, w1},
+                                                  {a1, 1.0 - 2.0 * a1, w1},
+                                                  {a2, a2, w2},
+                                                  {1.0 - 2.0 * a2, a2, w2},
+                                                  {a2, 1.0 - 2.0 * a2, w2}}};
+  const std::array<double, 3> zp{-std::sqrt(0.6), 0.0, std::sqrt(0.6)};
+  const std::array<double, 3> zw{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
+  std::vector<std::array<double, 4>> v;
+  v.reserve(21);
+  for (std::size_t k = 0; k < 3; ++k)
+    std::transform(tri.begin(), tri.end(), std::back_inserter(v), [&](const auto &t) {
+      return std::array<double, 4>{t[0], t[1], zp[k], t[2] * zw[k]};
+    });
+  return v;
+}
+
 } // namespace
 
 // ── ThermalHexa8 ─────────────────────────────────────────────────────────────
@@ -746,6 +791,60 @@ private:
   std::array<NodeId, 6> nodes_;
   const Model &model_;
   ThermalMaterial mat_;
+};
+
+// ── ThermalPenta15 ───────────────────────────────────────────────────────────
+// 15-node quadratic wedge, with any subset of the 9 midside nodes omitted
+// (folded into the two corners of their edge, as for the CHEXA20).
+
+class ThermalPenta15 final : public ThermalElement {
+public:
+  ThermalPenta15(ElementId eid, PropertyId pid,
+                 std::array<NodeId, 15> nodes, const Model &model)
+      : eid_(eid), pid_(pid), nodes_(nodes), model_(model) {
+    const MaterialId mid = property_thermal_mid(model_, pid_);
+    mat_ = resolve_thermal_material(model_, mid);
+    for (int i = 0; i < 15; ++i)
+      present_[static_cast<size_t>(i)] = (nodes_[static_cast<size_t>(i)].value != 0);
+  }
+  [[nodiscard]] ElementId id() const noexcept override { return eid_; }
+  [[nodiscard]] ElementType type() const noexcept override { return ElementType::CPENTA15; }
+  [[nodiscard]] int num_nodes() const noexcept override { return 15; }
+  [[nodiscard]] std::span<const NodeId> node_ids() const noexcept override {
+    return {nodes_.data(), 15};
+  }
+  [[nodiscard]] Eigen::MatrixXd conductance_matrix() const override {
+    return solid_conductance<15>(coords(), mat_.k_tensor, penta15_gauss(),
+                                 make_shape());
+  }
+  [[nodiscard]] Eigen::VectorXd volumetric_heat_load(double q_vol) const override {
+    return solid_vol_load<15>(coords(), q_vol, penta15_gauss(), make_shape());
+  }
+  [[nodiscard]] Eigen::VectorXd
+  heat_flux(std::span<const double> t) const override {
+    return solid_centroid_flux<15>(coords(), mat_.k_tensor, t,
+                                   1.0 / 3.0, 1.0 / 3.0, 0.0, make_shape());
+  }
+
+private:
+  /// Grid positions; an omitted midside grid's slot holds the origin, which
+  /// never enters because its folded shape function is zero.
+  std::array<Vec3, 15> coords() const { return gather_nodes<15>(model_, node_ids()); }
+  std::function<Penta15Shape(double, double, double)> make_shape() const {
+    return [present = present_](double L1, double L2, double zeta) {
+      Penta15Shape s = penta15_shape(L1, L2, zeta);
+      redistribute_absent_midnodes<15>(s, std::span<const bool>(present),
+                                       std::span<const std::array<int, 2>>(kPenta15Edges));
+      return s;
+    };
+  }
+
+  ElementId eid_;
+  PropertyId pid_;
+  std::array<NodeId, 15> nodes_;
+  const Model &model_;
+  ThermalMaterial mat_;
+  std::array<bool, 15> present_{};
 };
 
 // ── ThermalTria3 ────────────────────────────────────────────────────────────
@@ -972,6 +1071,15 @@ make_thermal_element(const ElementData &data, const Model &model) {
     std::array<NodeId, 6> n{data.nodes[0], data.nodes[1], data.nodes[2],
                             data.nodes[3], data.nodes[4], data.nodes[5]};
     return std::make_unique<ThermalPenta6>(data.id, data.pid, n, model);
+  }
+  case ElementType::CPENTA15: {
+    std::array<NodeId, 15> n{
+        NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0},
+        NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0},
+        NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}};
+    for (size_t i = 0; i < std::min<size_t>(15, data.nodes.size()); ++i)
+      n[i] = data.nodes[i];
+    return std::make_unique<ThermalPenta15>(data.id, data.pid, n, model);
   }
   case ElementType::CBAR:
   case ElementType::CBEAM:

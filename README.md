@@ -37,9 +37,9 @@ independent comparisons.
 
 ## Supported input
 
-- **Elements**: CQUAD4, CTRIA3, CHEXA8, CHEXA20, CTETRA4, CTETRA10, CPENTA6, CBAR, CBEAM,
-  CROD, CONROD, CBUSH, CELAS1-4, CMASS1-4, CONM2 (CG offset, inertia tensor, CID / CID = -1),
-  and CHBDY for heat transfer.
+- **Elements**: CQUAD4, CTRIA3, CHEXA8, CHEXA20, CTETRA4, CTETRA10, CPENTA6, CPENTA15, CBAR,
+  CBEAM, CROD, CONROD, CBUSH, CELAS1-4, CMASS1-4, CONM2 (CG offset, inertia tensor, CID /
+  CID = -1), and CHBDY for heat transfer.
 - **Shells**: CQUAD4 is the MITC4+/D continuum shell (Ko, Bathe & Zhang 2025) and CTRIA3
   the MITC3+ shell (Lee, Lee & Bathe 2014), with six DOFs per grid, shared grid directors
   (averaged within the `PARAM,SNORM` fold angle, default 20°, or given by SNORM cards),
@@ -50,8 +50,13 @@ independent comparisons.
 - **Solids**: CHEXA8 is the Q1/E21 enhanced assumed strain hexahedron, the same element as
   MYSTRAN's, which it reproduces to print precision; `PSOLID ISOP = FULL` selects full
   integration. CHEXA20 is a projected assumed-strain serendipity hexahedron without
-  membrane or volumetric locking ([CHEXA20_PLAN.md](CHEXA20_PLAN.md)). Midside grids of
-  CHEXA20 and CTETRA10 may be left blank, as in Nastran, which makes that edge linear.
+  membrane or volumetric locking ([CHEXA20_PLAN.md](CHEXA20_PLAN.md)). CPENTA15 is the same
+  projected assumed strain on the 15-node wedge, in a covariant frame so that every
+  numbering of a wedge gives the same element
+  ([CPENTA15_FORMULATION.md](CPENTA15_FORMULATION.md)); `ISOP = FULL` selects the standard
+  element, which reproduces MSC Nastran's to print precision. Midside grids of CHEXA20,
+  CTETRA10 and CPENTA15 may be left blank, as in Nastran, which makes that edge linear. PLOAD4
+  selects a triangular CPENTA face by G1 with G3/G4 blank.
 - **Materials**: MAT1 (all elements), MAT2 and MAT8 (shells), MAT4 and MAT5 (heat transfer);
   MAT3 and MAT6 are parsed.
 - **Properties**: PSHELL (MID1-MID4, 12I/T³, TS/T, NSM, Z1/Z2), PCOMP (classical lamination;
@@ -91,9 +96,8 @@ The SPCFORCE, MPCFORCE, element force and GPFORCE blocks follow MYSTRAN's layout
 
 ## Limitations
 
-- Not implemented: CTUBE, CDAMPi, CQUAD8, CTRIA6, the 15-node CPENTA, MAT9, superelements
-  (SEID), PCOMP ply stresses and strains, and CBAR offsets in the element system
-  (OFFT `xGO`/`xOG`/`xOO`).
+- Not implemented: CTUBE, CDAMPi, CQUAD8, CTRIA6, MAT9, superelements (SEID), PCOMP ply
+  stresses and strains, and CBAR offsets in the element system (OFFT `xGO`/`xOG`/`xOO`).
 - `ACCEL` is parsed but not applied, and PLOAD1 applies only to CBAR and CBEAM.
 - CELAS3/4 and CMASS3/4 are reported as CELAS1/2 and CMASS1/2.
 - There is no stress recovery for CBUSH or CMASS1-4, and no element forces for CBUSH or

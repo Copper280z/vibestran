@@ -19,6 +19,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -410,6 +411,13 @@ TEST(AutoSpc, SolidsAndCompleteShellsLeaveNoBlockSingular) {
             ids.push_back(grid(p));
         return ids;
     };
+    // The corners followed by a midside grid on each edge.
+    const auto with_midsides = [&](std::vector<NodeId> nodes, const std::span<const std::array<int, 2>> edges) {
+        const std::vector<NodeId> ends = nodes;
+        for (const auto& edge : edges)
+            nodes.push_back(midside(ends[static_cast<size_t>(edge[0])], ends[static_cast<size_t>(edge[1])]));
+        return nodes;
+    };
     const auto add = [&](const ElementType type, const int pid, std::vector<NodeId> nodes) {
         ElementData e;
         e.id = ElementId{static_cast<int>(model.elements.size()) + 1};
@@ -422,26 +430,24 @@ TEST(AutoSpc, SolidsAndCompleteShellsLeaveNoBlockSingular) {
                                        {0.2, 0., 1.5}, {2., 0.3, 1.4}, {2.2, 1.3, 1.6}, {0.1, 1.1, 1.3}};
     add(ElementType::CHEXA8, 1, corners(skewed_box));
     {
-        std::vector<NodeId> nodes = corners(skewed_box);
         const std::array<std::array<int, 2>, 12> edges{{{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 5},
                                                         {2, 6}, {3, 7}, {4, 5}, {5, 6}, {6, 7}, {7, 4}}};
-        const std::vector<NodeId> ends = nodes;
-        for (const auto& edge : edges)
-            nodes.push_back(midside(ends[static_cast<size_t>(edge[0])], ends[static_cast<size_t>(edge[1])]));
-        add(ElementType::CHEXA20, 1, std::move(nodes));
+        add(ElementType::CHEXA20, 1, with_midsides(corners(skewed_box), edges));
     }
     const std::vector<Vec3> skewed_tet{{0., 0., 0.}, {2., 0.1, 0.}, {0.3, 1.5, 0.}, {0.2, 0.3, 1.2}};
     add(ElementType::CTETRA4, 1, corners(skewed_tet));
     {
-        std::vector<NodeId> nodes = corners(skewed_tet);
         const std::array<std::array<int, 2>, 6> edges{{{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}};
-        const std::vector<NodeId> ends = nodes;
-        for (const auto& edge : edges)
-            nodes.push_back(midside(ends[static_cast<size_t>(edge[0])], ends[static_cast<size_t>(edge[1])]));
-        add(ElementType::CTETRA10, 1, std::move(nodes));
+        add(ElementType::CTETRA10, 1, with_midsides(corners(skewed_tet), edges));
     }
-    add(ElementType::CPENTA6, 1, corners({{0., 0., 0.}, {2., 0.1, 0.}, {0.2, 1.4, 0.},
-                                          {0.1, 0., 1.5}, {2.1, 0.2, 1.4}, {0.3, 1.5, 1.6}}));
+    const std::vector<Vec3> skewed_wedge{{0., 0., 0.}, {2., 0.1, 0.}, {0.2, 1.4, 0.},
+                                         {0.1, 0., 1.5}, {2.1, 0.2, 1.4}, {0.3, 1.5, 1.6}};
+    add(ElementType::CPENTA6, 1, corners(skewed_wedge));
+    {
+        const std::array<std::array<int, 2>, 9> edges{
+            {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 4}, {2, 5}, {3, 4}, {4, 5}, {5, 3}}};
+        add(ElementType::CPENTA15, 1, with_midsides(corners(skewed_wedge), edges));
+    }
     add(ElementType::CQUAD4, 2, corners({{0., 0., 0.}, {1., 0., 0.02}, {1.1, 1., 0.}, {0., 0.9, 0.03}}));
     add(ElementType::CTRIA3, 2, corners({{0., 0., 0.}, {1., 0.1, 0.}, {0.2, 1., 0.1}}));
 

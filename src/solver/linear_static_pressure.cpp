@@ -54,7 +54,7 @@ bool is_shell_element(ElementType type) noexcept {
 
 bool is_supported_solid_pressure_element(ElementType type) noexcept {
   return type == ElementType::CHEXA8 || type == ElementType::CHEXA20 ||
-         type == ElementType::CPENTA6 ||
+         type == ElementType::CPENTA6 || type == ElementType::CPENTA15 ||
          type == ElementType::CTETRA4 || type == ElementType::CTETRA10;
 }
 
@@ -256,15 +256,20 @@ std::array<Vec3, 6> integrate_tri6_surface_load(
     const std::array<Vec3, 6> &coords, const std::array<double, 3> &pressures,
     const Model &model, const std::optional<DirectionSpec> &direction,
     const double normal_sign, const std::string &context) {
-  // Dunavant degree-4 rule. The tabulated weights sum to 1 on the reference
-  // triangle, so multiply by 0.5 for the standard area-1/2 simplex.
-  static constexpr std::array<std::array<double, 3>, 6> tri_gauss{{
-      {0.816847572980459, 0.091576213509771, 0.109951743655322 * 0.5},
-      {0.091576213509771, 0.816847572980459, 0.109951743655322 * 0.5},
-      {0.091576213509771, 0.091576213509771, 0.109951743655322 * 0.5},
-      {0.108103018168070, 0.445948490915965, 0.223381589678011 * 0.5},
-      {0.445948490915965, 0.108103018168070, 0.223381589678011 * 0.5},
-      {0.445948490915965, 0.445948490915965, 0.223381589678011 * 0.5},
+  // The 7-point degree-5 rule (weights for the area-1/2 simplex).  On a
+  // curved face the integrand N_a |dx/dxi x dx/deta| p has degree 2 + 2 + 1,
+  // so the consistent load is exact for a linearly varying pressure.
+  const double r15 = std::sqrt(15.0);
+  const double a1 = (6.0 - r15) / 21.0, a2 = (6.0 + r15) / 21.0;
+  const double w1 = (155.0 - r15) / 2400.0, w2 = (155.0 + r15) / 2400.0;
+  const std::array<std::array<double, 3>, 7> tri_gauss{{
+      {1.0 / 3.0, 1.0 / 3.0, 9.0 / 80.0},
+      {a1, a1, w1},
+      {1.0 - 2.0 * a1, a1, w1},
+      {a1, 1.0 - 2.0 * a1, w1},
+      {a2, a2, w2},
+      {1.0 - 2.0 * a2, a2, w2},
+      {a2, 1.0 - 2.0 * a2, w2},
   }};
 
   std::array<Vec3, 6> nodal_forces{};
@@ -480,6 +485,16 @@ std::vector<std::vector<int>> candidate_faces(const ElementData &elem) {
         {1, 2, 5, 4},
         {2, 0, 3, 5},
     };
+  case ElementType::CPENTA15:
+    // Corners as for the CPENTA6, then the midside nodes of the face edges
+    // (Nastran order: G7-G9 bottom, G10-G12 vertical, G13-G15 top).
+    return {
+        {0, 1, 2, 6, 7, 8},
+        {3, 4, 5, 12, 13, 14},
+        {0, 1, 4, 3, 6, 10, 12, 9},
+        {1, 2, 5, 4, 7, 11, 13, 10},
+        {2, 0, 3, 5, 8, 9, 14, 11},
+    };
   case ElementType::CTETRA4:
     return {
         {0, 1, 2},
@@ -500,7 +515,8 @@ std::vector<std::vector<int>> candidate_faces(const ElementData &elem) {
 }
 
 Vec3 element_centroid(const ElementData &elem, const Model &model) {
-  // Omitted midside grids (NodeId{0}) of a CTETRA10/CHEXA20 are skipped.
+  // Omitted midside grids (NodeId{0}) of a CTETRA10/CHEXA20/CPENTA15 are
+  // skipped.
   Vec3 centroid;
   int count = 0;
   for (const NodeId nid : elem.nodes) {
@@ -571,6 +587,32 @@ std::vector<int> select_solid_face(const ElementData &elem, const Model &model,
 
   if (!load.face_node1 && !load.face_node34)
     return first_face;
+
+  const auto local_index = [&](NodeId g) {
+    for (int i = 0; i < static_cast<int>(elem.nodes.size()); ++i)
+      if (elem.nodes[static_cast<size_t>(i)] == g)
+        return i;
+    return -1;
+  };
+
+  const bool is_penta =
+      elem.type == ElementType::CPENTA6 || elem.type == ElementType::CPENTA15;
+  if (is_penta && load.face_node1 && !load.face_node34) {
+    // G3/G4 blank: the triangular face (G1-G3 or G4-G6) that has G1.
+    const NodeId g1 = *load.face_node1;
+    const int local_g1 = local_index(g1);
+    if (local_g1 < 0 || local_g1 > 5)
+      throw SolverError(std::format(
+          "PLOAD4 on CPENTA {}: G1 = {} is not a corner of the element",
+          elem.id.value, g1.value));
+    const auto &tri = faces[local_g1 < 3 ? 0 : 1];
+    return rotate_face_to_first_corner(orient_face_outward(elem, model, tri), local_g1);
+  }
+  if (!load.face_node1 || !load.face_node34)
+    throw SolverError(std::format(
+        "PLOAD4 on element {}: the solid face needs both G1 and G3/G4 (only a "
+        "triangular CPENTA face leaves G3/G4 blank)",
+        elem.id.value));
 
   if (elem.type == ElementType::CTETRA4 || elem.type == ElementType::CTETRA10) {
     const NodeId g1 = *load.face_node1;

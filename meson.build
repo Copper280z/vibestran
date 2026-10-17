@@ -441,6 +441,7 @@ solver_sources = files(
   'src/elements/solid_elements.cpp',
   'src/elements/solid_hexa8.cpp',
   'src/elements/solid_hexa20.cpp',
+  'src/elements/solid_penta15.cpp',
   'src/elements/element_factory.cpp',
   'src/elements/rbe_constraints.cpp',
   'src/elements/thermal_elements.cpp',
@@ -652,6 +653,7 @@ unit_test_sources = files(
   'tests/unit/test_shell_decks.cpp',
   'tests/unit/test_solid_hexa8.cpp',
   'tests/unit/test_solid_hexa20.cpp',
+  'tests/unit/test_solid_penta15.cpp',
   'tests/unit/test_iterative_refinement.cpp',
   'tests/unit/test_system_dump.cpp',
   'tests/unit/test_types.cpp',
@@ -786,6 +788,7 @@ integration_test_sources = files(
   'tests/integration/test_hexa8_reference.cpp',
   'tests/integration/test_hexa20_reference.cpp',
   'tests/integration/test_omitted_midside.cpp',
+  'tests/integration/test_penta15_reference.cpp',
 )
 
 integration_tests = executable(

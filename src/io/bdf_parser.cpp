@@ -2524,19 +2524,46 @@ void BdfParser::process_ctetra(ParseContext &ctx,
 
 void BdfParser::process_cpenta(ParseContext &ctx,
                                const std::vector<std::string> &f) {
-  // CPENTA, EID, PID, G1..G6 (6-node) or G1..G15 (15-node, may span continuations)
+  // CPENTA, EID, PID, G1..G6 (6-node linear) or G1..G15 (quadratic, spanning
+  // continuations).  Any subset of the 9 midside nodes (slots G7..G15) may be
+  // omitted positionally: a blank slot means "midnode absent", stored as
+  // NodeId{0}.  The element is classified as CPENTA15 as soon as any midnode
+  // slot is populated; the absent midnode's shape function is folded into
+  // its two corners.
   ElementData e;
   e.id = ElementId(parse_int(f[1], ctx.line_num));
   e.pid = PropertyId(parse_int(f[2], ctx.line_num));
-  for (int i = 3; i < static_cast<int>(f.size()); ++i)
-    if (!f[i].empty())
-      e.nodes.push_back(NodeId(parse_int(f[i], ctx.line_num)));
 
-  if (e.nodes.size() == 6)
+  std::array<NodeId, 15> slots{
+      NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0},
+      NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0},
+      NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}, NodeId{0}};
+  bool any_midnode = false;
+  for (int i = 0; i < 15; ++i) {
+    const int idx = 3 + i;
+    if (idx < static_cast<int>(f.size()) && !f[idx].empty()) {
+      slots[static_cast<size_t>(i)] = NodeId(parse_int(f[idx], ctx.line_num));
+      if (i >= 6) any_midnode = true;
+    }
+  }
+  for (int i = 15 + 3; i < static_cast<int>(f.size()); ++i)
+    if (!f[static_cast<size_t>(i)].empty())
+      throw ParseError(std::format(
+          "Line {}: CPENTA {} has a grid in field {} beyond G15", ctx.line_num,
+          e.id.value, i));
+  for (int i = 0; i < 6; ++i) {
+    if (slots[static_cast<size_t>(i)].value == 0)
+      throw ParseError(std::format(
+          "Line {}: CPENTA {} corner grid G{} is required", ctx.line_num,
+          e.id.value, i + 1));
+  }
+  if (any_midnode) {
+    e.type = ElementType::CPENTA15;
+    e.nodes.assign(slots.begin(), slots.end());
+  } else {
     e.type = ElementType::CPENTA6;
-  else
-    throw ParseError(std::format("Line {}: CPENTA has {} nodes; expected 6",
-                                 ctx.line_num, e.nodes.size()));
+    e.nodes.assign(slots.begin(), slots.begin() + 6);
+  }
   ctx.model.elements.push_back(std::move(e));
 }
 
@@ -3207,15 +3234,19 @@ void BdfParser::process_pload4(ParseContext &ctx,
         element_ids.push_back(eid);
     } else {
       element_ids.push_back(parse_int(f[2], ctx.line_num));
-      if (f.size() > 7 && !f[7].empty() && f.size() > 8 && !f[8].empty()) {
-        face_node1 = NodeId(parse_int(f[7], ctx.line_num));
-        face_node34 = NodeId(parse_int(f[8], ctx.line_num));
-      } else if ((f.size() > 7 && !f[7].empty()) ||
-                 (f.size() > 8 && !f[8].empty())) {
+      // G1 selects a solid face, with G3/G4 the diagonally opposite corner
+      // (CHEXA, CPENTA quadrilateral) or the vertex off the face (CTETRA).
+      // G3/G4 is blank for a triangular face of a CPENTA.
+      const bool has_g1 = f.size() > 7 && !f[7].empty();
+      const bool has_g34 = f.size() > 8 && !f[8].empty();
+      if (has_g34 && !has_g1)
         throw ParseError(std::format(
-            "Line {}: PLOAD4 solid face selection requires both face grid fields",
-            ctx.line_num));
-      }
+            "Line {}: PLOAD4 element {} gives G3/G4 ({}) without G1", ctx.line_num,
+            f[2], f[8]));
+      if (has_g1)
+        face_node1 = NodeId(parse_int(f[7], ctx.line_num));
+      if (has_g34)
+        face_node34 = NodeId(parse_int(f[8], ctx.line_num));
     }
   }
 

@@ -6,6 +6,8 @@
 #include "elements/solid_elements.hpp"
 #include "elements/solid_hexa8.hpp"
 #include "elements/solid_hexa20.hpp"
+#include "elements/solid_penta15.hpp"
+#include "elements/midside_nodes.hpp"
 #include <format>
 
 namespace vibestran {
@@ -64,6 +66,16 @@ std::unique_ptr<ElementBase> make_element(const ElementData& data, const Model& 
                     return std::make_unique<CPenta6>(data.id, data.pid, nids, model);
             }
             return std::make_unique<CPenta6Eas>(data.id, data.pid, nids, model);
+        }
+        case ElementType::CPENTA15: {
+            if (data.nodes.size() != 15)
+                throw SolverError(std::format("CPENTA15 {} needs 15 node slots, got {}", data.id.value, data.nodes.size()));
+            // ISOP blank/REDUCED/EAS: projected assumed strain; FULL: standard
+            // displacement element.  Both use the 7-point triangle x 3-point
+            // Gauss rule (PSOLID IN is not used: the 3 x 2 rule has three
+            // spurious modes per element).
+            return std::make_unique<SolidPenta15>(data.id, data.pid,
+                                                  element_node_array<15>(data.nodes), model);
         }
         case ElementType::CTETRA10: {
             if (data.nodes.size() != 10)

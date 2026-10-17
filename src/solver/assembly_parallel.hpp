@@ -40,6 +40,8 @@ inline int element_num_dofs(ElementType type) {
     return 30;
   case ElementType::CPENTA6:
     return 18;
+  case ElementType::CPENTA15:
+    return 45;
   case ElementType::CBAR:
   case ElementType::CBEAM:
   case ElementType::CROD:

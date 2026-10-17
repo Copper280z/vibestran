@@ -70,6 +70,7 @@ int solid_vertex_count(const ElementType etype) {
     case ElementType::CTETRA10:
         return 4;
     case ElementType::CPENTA6:
+    case ElementType::CPENTA15:
         return 6;
     default:
         return 0;
@@ -311,6 +312,7 @@ void F06Writer::write(const SolverResults& results, const Model& model,
             write_solid_stress_table(sc, out, ElementType::CTETRA4, true);
             write_solid_stress_table(sc, out, ElementType::CTETRA10, true);
             write_solid_stress_table(sc, out, ElementType::CPENTA6, true);
+            write_solid_stress_table(sc, out, ElementType::CPENTA15, true);
         }
         if (do_strain_any) {
             write_rod_stress_table(sc, out, true);
@@ -325,6 +327,7 @@ void F06Writer::write(const SolverResults& results, const Model& model,
             write_solid_strain_table(sc, out, ElementType::CTETRA4, true);
             write_solid_strain_table(sc, out, ElementType::CTETRA10, true);
             write_solid_strain_table(sc, out, ElementType::CPENTA6, true);
+            write_solid_strain_table(sc, out, ElementType::CPENTA15, true);
         }
         if (do_gpstress) {
             write_quad4_gpstress_table(sc, out);
@@ -334,6 +337,7 @@ void F06Writer::write(const SolverResults& results, const Model& model,
             write_solid_gpstress_table(sc, out, ElementType::CTETRA4);
             write_solid_gpstress_table(sc, out, ElementType::CTETRA10);
             write_solid_gpstress_table(sc, out, ElementType::CPENTA6);
+            write_solid_gpstress_table(sc, out, ElementType::CPENTA15);
         }
     }
     out << "\n\n                     * * * END OF JOB * * *\n\n";
@@ -640,6 +644,7 @@ void F06Writer::write_gpforce_table(const SubCaseResults& sc,
         case ElementType::CTETRA4:  return "TETRA4";
         case ElementType::CTETRA10: return "TETRA10";
         case ElementType::CPENTA6:  return "PENTA6";
+        case ElementType::CPENTA15: return "PENTA15";
         case ElementType::CBAR:     return "BAR";
         case ElementType::CBEAM:    return "BEAM";
         case ElementType::CROD:
@@ -1056,6 +1061,7 @@ void F06Writer::write_solid_stress_table(const SubCaseResults& sc,
     case ElementType::CTETRA4:  type_name = "T E T R A"; break;
     case ElementType::CTETRA10: type_name = "T E T R A"; break;
     case ElementType::CPENTA6:  type_name = "P E N T A"; break;
+    case ElementType::CPENTA15: type_name = "P E N T A  15"; break;
     default: break;
     }
 
@@ -1122,6 +1128,7 @@ void F06Writer::write_solid_strain_table(const SubCaseResults& sc,
     case ElementType::CTETRA4:  type_name = "T E T R A"; break;
     case ElementType::CTETRA10: type_name = "T E T R A"; break;
     case ElementType::CPENTA6:  type_name = "P E N T A"; break;
+    case ElementType::CPENTA15: type_name = "P E N T A  15"; break;
     default: break;
     }
 
@@ -1234,7 +1241,7 @@ void F06Writer::write_solid_gpstress_table(const SubCaseResults& sc,
         title  = "T E T R A H E D R O N   E L E M E N T S   ( C T E T R A )";
     } else if (etype == ElementType::CTETRA10) {
         title  = "T E T R A H E D R O N   E L E M E N T S   ( C T E T R A 1 0 )";
-    } else if (etype == ElementType::CPENTA6) {
+    } else if (etype == ElementType::CPENTA6 || etype == ElementType::CPENTA15) {
         title  = "P E N T A H E D R O N   E L E M E N T S   ( C P E N T A )";
     }
 
@@ -1392,6 +1399,7 @@ void F06Writer::write_thermal(const SolverResults& results, const Model& model,
                   case ElementType::CTETRA4: tn = "CTETRA"; break;
                   case ElementType::CTETRA10:tn = "CTETRA10"; break;
                   case ElementType::CPENTA6: tn = "CPENTA"; break;
+                  case ElementType::CPENTA15:tn = "CPENTA"; break;
                   case ElementType::CBAR:    tn = "CBAR"; break;
                   case ElementType::CBEAM:   tn = "CBEAM"; break;
                   case ElementType::CROD:    tn = "CROD"; break;
