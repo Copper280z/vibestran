@@ -659,7 +659,7 @@ CudaEigensolverBackend::solve(const Eigen::SparseMatrix<double> &K,
 
   EigCuDSSCfg cudss_cfg;
   {
-    cudssAlgType_t alg = CUDSS_ALG_DEFAULT;
+    cudssReorderingAlg_t alg = CUDSS_REORDERING_ALG_DEFAULT;
     cudssConfigSet(cudss_cfg.cfg, CUDSS_CONFIG_REORDERING_ALG, &alg,
                    sizeof(alg));
   }
@@ -678,17 +678,17 @@ CudaEigensolverBackend::solve(const Eigen::SparseMatrix<double> &K,
     if (cudssMatrixCreateCsr(
             &A_mat.mat, static_cast<int64_t>(n), static_cast<int64_t>(n),
             static_cast<int64_t>(A_dev.nnz), A_dev.rptr.ptr, nullptr,
-            A_dev.cind.ptr, A_dev.vals.ptr, CUDA_R_32I, CUDA_R_64F, mtype, mview,
+            A_dev.cind.ptr, A_dev.vals.ptr, CUDSS_R_32I, CUDSS_R_32I, CUDSS_R_64F, mtype, mview,
             CUDSS_BASE_ZERO) != CUDSS_STATUS_SUCCESS)
       return false;
 
     // b and x point to d_z for ANALYSIS/FACTORIZATION (values unused).
     if (cudssMatrixCreateDn(&b_mat.mat, static_cast<int64_t>(n), 1,
-                            static_cast<int64_t>(n), d_z.ptr, CUDA_R_64F,
+                            static_cast<int64_t>(n), d_z.ptr, CUDSS_R_64F,
                             CUDSS_LAYOUT_COL_MAJOR) != CUDSS_STATUS_SUCCESS)
       return false;
     if (cudssMatrixCreateDn(&x_mat.mat, static_cast<int64_t>(n), 1,
-                            static_cast<int64_t>(n), d_z.ptr, CUDA_R_64F,
+                            static_cast<int64_t>(n), d_z.ptr, CUDSS_R_64F,
                             CUDSS_LAYOUT_COL_MAJOR) != CUDSS_STATUS_SUCCESS)
       return false;
 

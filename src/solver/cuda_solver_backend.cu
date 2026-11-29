@@ -344,7 +344,7 @@ analyze_within_device_memory(cudssHandle_t handle, cudssConfig_t cfg, CuDSSData 
   const std::int64_t limit = budget > 0 ? std::min(budget, free_bytes)
                                         : static_cast<std::int64_t>(free_bytes * 0.85);
   int hybrid_mode = 1;
-  cudssConfigSet(cfg, CUDSS_CONFIG_HYBRID_MODE, &hybrid_mode, sizeof(hybrid_mode));
+  cudssConfigSet(cfg, CUDSS_CONFIG_HYBRID_MEMORY_MODE, &hybrid_mode, sizeof(hybrid_mode));
   std::int64_t minimum = 0;
   for (int registration : {0, 1}) {
     cudssConfigSet(cfg, CUDSS_CONFIG_USE_CUDA_REGISTER_MEMORY, &registration,
@@ -402,7 +402,7 @@ static bool factor_cudss(cudssHandle_t handle, int n, int nnz,
                          DeviceBuffer<int> &d_col_ind, DeviceBuffer<Scalar> &d_F,
                          DeviceBuffer<Scalar> &d_u, cudssMatrixType_t mtype,
                          cudssMatrixViewType_t mview,
-                         cudaDataType_t scalar_type, const std::string &label,
+                         cudssDataType_t scalar_type, const std::string &label,
                          std::optional<CudssHybridMemory> &hybrid,
                          const std::function<void(const FactorSolve &)> &use_factor) {
   // Reset solution buffer.
@@ -411,8 +411,8 @@ static bool factor_cudss(cudssHandle_t handle, int n, int nnz,
   CuDSSConfig cfg;
   CuDSSData solver_data(handle);
 
-  // Configure reordering: CUDSS_ALG_DEFAULT uses AMD-like nested dissection.
-  cudssAlgType_t reorder_alg = CUDSS_ALG_DEFAULT;
+  // Configure reordering: CUDSS_REORDERING_ALG_DEFAULT uses AMD-like nested dissection.
+  cudssReorderingAlg_t reorder_alg = CUDSS_REORDERING_ALG_DEFAULT;
   cudssConfigSet(cfg.cfg, CUDSS_CONFIG_REORDERING_ALG, &reorder_alg,
                  sizeof(reorder_alg));
 
@@ -429,7 +429,8 @@ static bool factor_cudss(cudssHandle_t handle, int n, int nnz,
                                           /*rowEnd=*/nullptr,
                                           /*colIndices=*/d_col_ind.ptr,
                                           /*values=*/d_values.ptr,
-                                          /*indexType=*/CUDA_R_32I,
+                                          /*offsetType=*/CUDSS_R_32I,
+                                          /*indexType=*/CUDSS_R_32I,
                                           /*valueType=*/scalar_type, mtype,
                                           mview, CUDSS_BASE_ZERO);
   if (st != CUDSS_STATUS_SUCCESS)
@@ -600,7 +601,7 @@ CudaSolverBackend::solve_typed(const SparseMatrixBuilder::CsrData &K,
   constexpr bool fp32 = std::is_same_v<Scalar, float>;
   // An fp32 factorization is only usable refined.
   const bool refine = fp32 || refine_;
-  const cudaDataType_t scalar_type = fp32 ? CUDA_R_32F : CUDA_R_64F;
+  const cudssDataType_t scalar_type = fp32 ? CUDSS_R_32F : CUDSS_R_64F;
   const std::string suffix = fp32 ? "/float" : "";
   const int n = K.n;
 
@@ -749,12 +750,12 @@ void check_cudss(cudssStatus_t st, const std::string &what) {
 /// SolverError; CudaFactor turns them into errors at its public methods.
 template <typename Scalar> class CudssProblem {
 public:
-  static constexpr cudaDataType_t kType =
-      std::is_same_v<Scalar, float> ? CUDA_R_32F : CUDA_R_64F;
+  static constexpr cudssDataType_t kType =
+      std::is_same_v<Scalar, float> ? CUDSS_R_32F : CUDSS_R_64F;
 
   CudssProblem(cudssHandle_t handle, const CsrData &storage,
                cudssMatrixType_t mtype, cudssMatrixViewType_t mview,
-               cudssAlgType_t reorder_alg, std::string label)
+               cudssReorderingAlg_t reorder_alg, std::string label)
       : handle_(handle), data_(handle), n_(storage.n), nnz_(storage.nnz),
         label_(std::move(label)), row_ptr_(static_cast<std::size_t>(n_) + 1),
         col_ind_(static_cast<std::size_t>(nnz_)),
@@ -765,7 +766,7 @@ public:
                    sizeof(reorder_alg));
     check_cudss(cudssMatrixCreateCsr(&A_.mat, n_, n_, nnz_, row_ptr_.ptr,
                                      nullptr, col_ind_.ptr, values_.ptr,
-                                     CUDA_R_32I, kType, mtype, mview,
+                                     CUDSS_R_32I, CUDSS_R_32I, kType, mtype, mview,
                                      CUDSS_BASE_ZERO),
                 "cudssMatrixCreateCsr (" + label_ + ")");
     dense(1);
@@ -892,7 +893,7 @@ public:
         // ALG_3 is approximate minimum degree; the default is nested
         // dissection, kept for FactorOptions::minimum_degree: its wide
         // elimination tree is what the GPU factorization parallelizes.
-        reorder_alg_(options.dense_block ? CUDSS_ALG_3 : CUDSS_ALG_DEFAULT),
+        reorder_alg_(options.dense_block ? CUDSS_REORDERING_ALG_AMD : CUDSS_REORDERING_ALG_DEFAULT),
         notices_(notices) {}
 
   [[nodiscard]] Status factor(const CsrData &K, FactorStats &stats) {
@@ -983,7 +984,7 @@ private:
 
   cudssHandle_t handle_;
   bool require_spd_;
-  cudssAlgType_t reorder_alg_;
+  cudssReorderingAlg_t reorder_alg_;
   Notices &notices_;
   int n_{0};
   bool lower_only_{false};
