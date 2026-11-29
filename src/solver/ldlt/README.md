@@ -2,6 +2,9 @@
      tests that need no fixtures are here; src/solver/ldlt/meson.build replaces its build. -->
 # ldlt - supernodal sparse LDL^T solver (C11)
 
+This library is MIT licensed (see `LICENSE` in this directory), unlike the rest of Vibestran,
+which is GPLv3.
+
 Three-phase API: `ldlt_analyze` -> `ldlt_factorize` -> `ldlt_solve`. The analysis can be reused
 for any matrix with the same pattern. Input is the lower triangle in CSC, with strictly
 increasing rows in each column.

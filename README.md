@@ -243,3 +243,10 @@ vibestran/
 
 New element types implement `ElementBase` and new solvers `SolverBackend`. Parser, model,
 solver and output are separate layers, and errors are values rather than exceptions.
+
+## License
+
+Vibestran is licensed under the GNU General Public License v3.0 (`LICENSE`), except for the LDLᵀ
+library in `src/solver/ldlt`, which is MIT licensed (`src/solver/ldlt/LICENSE`). The backend that
+adapts it to Vibestran, `src/solver/ldlt_solver_backend.cpp`, is part of Vibestran and stays GPLv3.
+Third-party code in `third_party` keeps its own license.
