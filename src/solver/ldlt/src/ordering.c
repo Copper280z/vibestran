@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 #include "internal.h"
 #include <limits.h>
 #include <stdio.h>

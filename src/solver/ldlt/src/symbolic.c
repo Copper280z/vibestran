@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Symbolic phase: ordering -> elimination tree -> column counts -> postorder ->
    supernodes -> per-supernode row lists and assembly-tree maps. The pattern of L is never
    formed: after the ordering, the work is close to linear in nnz(A) plus the total size

@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Dense kernels for one front: factor an R x k panel into unit lower L and D, and subtract
    L21 D L21^T from the m x m trailing block C (m = R - k). Only lower triangles are read
    or written. A pivot that is exactly zero is held: its D is +inf and its column of L is

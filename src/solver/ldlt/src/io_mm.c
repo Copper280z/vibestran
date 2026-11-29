@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Minimal Matrix Market reader for coordinate real or pattern matrices.
    Returns the lower triangle in CSC (rows >= cols, increasing in each column), 0-indexed.
    A symmetric file may store either triangle; a general file keeps only its lower one.

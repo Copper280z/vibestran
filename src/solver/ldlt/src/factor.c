@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Multifrontal LDL^T: each supernode assembles its front from its entries of A and its
    children's contribution blocks, eliminates its columns, and hands what is left of the
    front to its parent.

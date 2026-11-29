@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 #pragma once
 #include "ldlt/ldlt.h"
 #include <vector>

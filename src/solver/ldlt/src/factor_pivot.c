@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Multifrontal LDL^T with threshold pivoting, for indefinite matrices.
 
    The matrix is first scaled symmetrically so its entries are about 1. In a front, a pivot

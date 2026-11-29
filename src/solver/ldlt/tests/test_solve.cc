@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 #include <gtest/gtest.h>
 #include "test_helpers.h"
 #include <random>

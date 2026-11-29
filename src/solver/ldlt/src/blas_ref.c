@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Reference implementations of the small CBLAS subset we use.
    Compiled and linked only when LDLT_USE_SYSTEM_BLAS == 0.
    Triple-loop, single-threaded; correctness over speed. */

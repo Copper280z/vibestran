@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Elimination tree and postorder.
    Lower-triangle CSC input; etree built via Liu's path-compression algorithm. */
 

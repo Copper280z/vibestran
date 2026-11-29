@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 Bob. See LICENSE for the full text. */
+
 /* Triangular solves with the factors: L y = S P b, D z = y, L^T x = z, b = P^T S x, where S
    is the pivoting path's scaling. Up the tree and back down, one supernode at a time. */
 
