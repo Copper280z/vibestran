@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -41,7 +42,19 @@ public:
 
   /// Add a value to position (row, col) — duplicates are summed on finalize
   void add(int row, int col, double value) {
+    if (row < first_row_ || row >= last_row_)
+      return;
     triplets_.push_back({row, col, value});
+  }
+
+  /// Keep only what is added to rows [first, last) from here on, and drop the rest
+  /// as it arrives. A model whose triplets would not fit in memory is assembled a
+  /// window of rows at a time: each pass keeps one window, build_rows() makes its
+  /// rows, and join_rows() makes the matrix of them.
+  // cppcheck-suppress unusedFunction -- called from assembly_parallel.hpp
+  void keep_rows(int first, int last) noexcept {
+    first_row_ = first;
+    last_row_ = last;
   }
 
   /// Add a dense local stiffness block.
@@ -88,6 +101,25 @@ public:
 
   [[nodiscard]] CsrData build_csr();
 
+  /// Consecutive rows of a matrix: row_ptr starts at 0 and counts within the block.
+  struct RowBlock {
+    int first_row{0};
+    std::vector<int> row_ptr;   // size = rows + 1
+    std::vector<int> col_ind;
+    std::vector<double> values;
+    bool has_upper{false};      // an entry right of the diagonal
+  };
+
+  /// Rows [first_row, last_row) from this builder's triplets, every one of which
+  /// must lie in them (see keep_rows). Sorted, with duplicates summed in insertion
+  /// order, exactly as build_csr() would make these rows. Destructive in the same way.
+  [[nodiscard]] RowBlock build_rows(int first_row, int last_row);
+
+  /// The matrix of `size` rows that the blocks hold between them, in row order with
+  /// none missing. Each block is freed as it is copied, so the peak is the matrix
+  /// and one block, not the matrix twice.
+  [[nodiscard]] static CsrData join_rows(int size, std::vector<RowBlock> &&blocks);
+
   /// Reserve storage for approximately this many triplets.
   // cppcheck-suppress unusedFunction -- called by solver assembly setup
   void reserve_triplets(size_t count) { triplets_.reserve(count); }
@@ -103,6 +135,8 @@ public:
 
 private:
   int size_;
+  int first_row_{0};
+  int last_row_{std::numeric_limits<int>::max()};
   std::vector<std::vector<Triplet>> merged_;
   std::vector<Triplet> triplets_;
 };

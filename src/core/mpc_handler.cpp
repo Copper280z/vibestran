@@ -563,6 +563,40 @@ void MpcHandler::apply_to_stiffness(std::span<const EqIndex> gdofs_full,
     K_builder.add_element_stiffness(rdofs, k_red);
 }
 
+void MpcHandler::reduced_equations(std::span<const EqIndex> gdofs_full,
+                                    std::vector<EqIndex>& reduced) const {
+    // The same two cases as apply_to_stiffness, which this must agree with.
+    reduced.clear();
+    bool any_dep = false;
+    if (has_constraints()) {
+        for (const EqIndex full : gdofs_full) {
+            if (full != CONSTRAINED_DOF && dep_to_elim_.count(full)) {
+                any_dep = true;
+                break;
+            }
+        }
+    }
+    if (!any_dep) {
+        for (const EqIndex full : gdofs_full) {
+            if (full == CONSTRAINED_DOF || full < 0 ||
+                full >= static_cast<EqIndex>(index_map_.size()))
+                continue;
+            const EqIndex r = index_map_[static_cast<size_t>(full)];
+            if (r != CONSTRAINED_DOF)
+                reduced.push_back(r);
+        }
+        return;
+    }
+    for (const EqIndex full : gdofs_full) {
+        for (const auto& [r, c] : t_column(full)) {
+            if (r == CONSTRAINED_DOF || r < 0)
+                continue;
+            if (std::ranges::find(reduced, r) == reduced.end())
+                reduced.push_back(r);
+        }
+    }
+}
+
 void MpcHandler::apply_to_force(std::span<const EqIndex> gdofs_full,
                                  std::span<const double> fe,
                                  std::vector<double>& F) const {
