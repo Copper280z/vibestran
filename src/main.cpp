@@ -53,7 +53,6 @@
 //   --checkmode=lenient  Override the deck and run quality checks in LENIENT
 //                        mode for this invocation.
 
-#include "core/host_memory.hpp"
 #include "core/logger.hpp"
 #include "core/quality_checks.hpp"
 #include "core/threads.hpp"
@@ -476,8 +475,6 @@ int main(int argc, const char *argv[]) {
         spdlog::info("quality checks: {:.3f} ms",
             std::chrono::duration<double, std::milli>(tq1 - tq0).count());
     }
-    // Reading a deck frees several times the memory the model keeps.
-    vibestran::release_freed_memory();
 
 
     auto backend = make_backend(backend_choice, cuda_precision);

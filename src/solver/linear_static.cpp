@@ -347,8 +347,6 @@ SubCaseResults LinearStaticSolver::solve_subcase(const Model &model,
   std::vector<double> F(static_cast<size_t>(n), 0.0);
 
   auto csr = assemble(model, sc, mpc_handler, F);
-  // What assembly freed, so that it is not still resident beside the solver's arrays.
-  release_freed_memory();
   const auto t3 = Clock::now();
 
   apply_point_loads(model, sc, mpc_handler, F);
@@ -579,6 +577,11 @@ SparseMatrixBuilder::CsrData LinearStaticSolver::assemble(const Model &model, co
   spdlog::debug("[subcase {}] assemble K: {:.3f} ms{}", sc.id, assembled.element_ms,
                 assembled.windows > 1 ? std::format("  ({} windows of rows)", assembled.windows) : "");
   spdlog::debug("[subcase {}] build_csr: {:.3f} ms  ({} nnz)", sc.id, assembled.csr_ms, assembled.csr.nnz);
+  // A model assembled by windows is large for this machine, and what reading the deck
+  // and assembly freed would stay resident beside the solver's arrays. A model that
+  // fits is left alone: the trim and the page faults after it cost a little time.
+  if (assembled.windows > 1)
+    release_freed_memory();
 
   if (mpc_handler.has_affine_offsets()) {
     const DofMap& full_dof_map = mpc_handler.full_dof_map();

@@ -19,7 +19,7 @@ std::uint64_t physical_memory_bytes() {
   return 0;
 }
 
-// cppcheck-suppress unusedFunction -- called from main.cpp and linear_static.cpp
+// cppcheck-suppress unusedFunction -- called from linear_static.cpp
 void release_freed_memory() {
 #if defined(__GLIBC__)
   malloc_trim(0);
