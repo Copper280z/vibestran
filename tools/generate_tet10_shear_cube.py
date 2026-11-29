@@ -2,13 +2,20 @@
 """A 1 m steel cube of CTETRA10s in uniform shear, for benchmarking large solves.
 
     generate_tet10_shear_cube.py OUT.bdf (--cells N | --elements E) [--tau PA]
-        [--output op2|f06|none] [--stress]
-    generate_tet10_shear_cube.py --check OUT.f06 --cells N [--tau PA]
+        [--output op2|f06|none] [--stress] [--linear]
+    generate_tet10_shear_cube.py --check OUT.f06 --cells N [--tau PA] [--linear]
 
 The cube is split into N^3 cells, each cut into six tetrahedra along its main
 diagonal (Kuhn's split), so there are 6 N^3 elements and (2N + 1)^3 grids.
 Grid ids number the half-cell lattice x-fastest, so the grid at (x, y, z) =
 (i, j, k) / (2N) is 1 + i + (2N + 1) (j + (2N + 1) k).
+
+--linear writes the same tetrahedra as four-node CTETRAs on the (N + 1)^3
+corner grids, numbered the same way on the cell lattice, with a third of each
+boundary triangle's force on each of its corners. The exact answer is the
+same. Its stiffness matrix is the one a multigrid method would use below the
+quadratic mesh of the same N: a quadratic tetrahedron's functions include the
+linear ones, so restricting its stiffness to them gives the linear element's.
 
 Load: a pure shear stress tau_xy = tau, applied as the consistent nodal loads
 of a uniform traction on the four faces x = 0, x = 1, y = 0 and y = 1 (+y on
@@ -65,29 +72,36 @@ def tetrahedra():
     return out
 
 
-def boundary_faces(tets):
-    """Faces lying on a cell face of x or y: (tet, midside offsets, axis, side 0 or 2)."""
+def boundary_faces(tets, linear=False):
+    """Faces lying on a cell face of x or y: (tet, loaded grids' offsets, axis, low or high side).
+
+    The loaded grids are the midsides of a quadratic face and the corners of a linear one."""
+    high = 1 if linear else 2
     out = []
     for t, grids in enumerate(tets):
         for corners, mids in FACES:
             for axis in (0, 1):
                 values = {grids[c][axis] for c in corners}
-                if len(values) == 1 and values <= {0, 2}:
-                    out.append((t, [grids[4 + m] for m in mids], axis, values.pop()))
+                if len(values) == 1 and values <= {0, high}:
+                    loaded = [grids[c] for c in corners] if linear else [grids[4 + m] for m in mids]
+                    out.append((t, loaded, axis, 0 if values.pop() == 0 else 2))
     return out
 
 
-def write_deck(path, n, tau, output, stress):
-    side = 2 * n + 1
+def write_deck(path, n, tau, output, stress, linear=False):
+    step = 1 if linear else 2          # lattice steps per cell
+    side = step * n + 1
     h = 1.0 / n
 
     def gid(i, j, k):
         return 1 + i + side * (j + side * k)
 
     tets = tetrahedra()
+    if linear:  # corners only, on the cell lattice
+        tets = [[tuple(x // 2 for x in o) for o in t[:4]] for t in tets]
     deltas = [[o[0] + side * (o[1] + side * o[2]) for o in t] for t in tets]
     request = {"op2": "(PLOT)", "f06": "", "none": None}[output]
-    lines = ["SOL 101", "CEND", "TITLE = TET10 CUBE IN UNIFORM SHEAR",
+    lines = ["SOL 101", "CEND", f"TITLE = {'TET4' if linear else 'TET10'} CUBE IN UNIFORM SHEAR",
              f"SUBTITLE = N={n} CELLS PER SIDE, TAU={num(tau)} PA", "SPC = 1", "LOAD = 2"]
     if request is None:
         lines += ["DISPLACEMENT = NONE", "SPCFORCES = NONE"]
@@ -99,26 +113,30 @@ def write_deck(path, n, tau, output, stress):
     with open(path, "w") as out:
         out.write("\n".join(lines) + "\n")
         for k in range(side):
-            z = num(k / (2 * n))
-            out.write("".join(f"GRID,{gid(i, j, k)},,{num(i / (2 * n))},{num(j / (2 * n))},{z}\n"
+            z = num(k / (step * n))
+            out.write("".join(f"GRID,{gid(i, j, k)},,{num(i / (step * n))},{num(j / (step * n))},{z}\n"
                               for j in range(side) for i in range(side)))
         eid = 1
         for k in range(n):
             chunk = []
             for j in range(n):
                 for i in range(n):
-                    base = gid(2 * i, 2 * j, 2 * k)
+                    base = gid(step * i, step * j, step * k)
                     for d in deltas:
                         g = [base + x for x in d]
-                        chunk.append(f"CTETRA,{eid},1,{g[0]},{g[1]},{g[2]},{g[3]},{g[4]},{g[5]},+\n"
-                                     f"+,{g[6]},{g[7]},{g[8]},{g[9]}\n")
+                        if linear:
+                            chunk.append(f"CTETRA,{eid},1,{g[0]},{g[1]},{g[2]},{g[3]}\n")
+                        else:
+                            chunk.append(f"CTETRA,{eid},1,{g[0]},{g[1]},{g[2]},{g[3]},{g[4]},{g[5]},+\n"
+                                         f"+,{g[6]},{g[7]},{g[8]},{g[9]}\n")
                         eid += 1
             out.write("".join(chunk))
 
-        # Consistent loads: a third of each boundary triangle's force (area h^2 / 2) on each midside.
+        # Consistent loads: a third of each boundary triangle's force (area h^2 / 2) on each
+        # midside of a quadratic face, or on each corner of a linear one.
         loads = {}
         share = tau * h * h / 6
-        faces = boundary_faces(tets)
+        faces = boundary_faces(tets, linear)
         for k in range(n):
             for j in range(n):
                 for i in range(n):
@@ -129,19 +147,20 @@ def write_deck(path, n, tau, output, stress):
                         sign = 1.0 if s == 2 else -1.0
                         direction = 1 if axis == 0 else 0   # x faces carry +-y, y faces +-x
                         for o in mids:
-                            g = gid(2 * i + o[0], 2 * j + o[1], 2 * k + o[2])
+                            g = gid(step * i + o[0], step * j + o[1], step * k + o[2])
                             f = loads.setdefault(g, [0.0, 0.0])
                             f[direction] += sign * share
         out.write("".join(f"FORCE,2,{g},0,1.,{num(fx)},{num(fy)},0.\n"
                           for g, (fx, fy) in sorted(loads.items()) if fx or fy))
-        out.write(f"SPC1,1,123,{gid(0, 0, 0)}\nSPC1,1,23,{gid(2 * n, 0, 0)}\nSPC1,1,3,{gid(0, 2 * n, 0)}\n")
+        out.write(f"SPC1,1,123,{gid(0, 0, 0)}\nSPC1,1,23,{gid(step * n, 0, 0)}\nSPC1,1,3,{gid(0, step * n, 0)}\n")
         out.write("ENDDATA\n")
     return eid - 1, side ** 3, len(loads)
 
 
-def check(f06, n, tau):
+def check(f06, n, tau, linear=False):
     """Compare an F06's displacements with u = (gamma y, 0, 0); returns the worst relative error."""
-    side = 2 * n + 1
+    step = 1 if linear else 2
+    side = step * n + 1
     gamma = tau / (E / (2 * (1 + NU)))
     worst, count = 0.0, 0
     # GRID, COORD SYS, T1 T2 T3 R1 R2 R3
@@ -158,7 +177,7 @@ def check(f06, n, tau):
             continue
         g = int(m.group(1)) - 1
         j = (g // side) % side
-        exact = (gamma * j / (2 * n), 0.0, 0.0)
+        exact = (gamma * j / (step * n), 0.0, 0.0)
         got = [float(m.group(c)) for c in (2, 3, 4)]
         worst = max(worst, max(abs(a - b) for a, b in zip(got, exact)) / gamma)
         count += 1
@@ -177,15 +196,16 @@ def main():
     parser.add_argument("--output", choices=("op2", "f06", "none"), default="op2",
                         help="displacement and SPC force output (default op2)")
     parser.add_argument("--stress", action="store_true", help="also request element stresses")
+    parser.add_argument("--linear", action="store_true", help="four-node tetrahedra on the corner grids")
     parser.add_argument("--check", action="store_true", help="check an F06 against the exact answer")
     args = parser.parse_args()
     n = args.cells if args.cells else max(1, round((args.elements / 6) ** (1 / 3)))
     if args.check:
-        worst, count = check(args.path, n, args.tau)
+        worst, count = check(args.path, n, args.tau, args.linear)
         print(f"{count} grids, max |u - u_exact| / gamma = {worst:.3e}")
         sys.exit(0 if worst < 1e-6 else 1)
-    elements, grids, loaded = write_deck(args.path, n, args.tau, args.output, args.stress)
-    print(f"N={n}: {elements} CTETRA10, {grids} grids, {3 * grids - 6} equations, "
+    elements, grids, loaded = write_deck(args.path, n, args.tau, args.output, args.stress, args.linear)
+    print(f"N={n}: {elements} {'CTETRA4' if args.linear else 'CTETRA10'}, {grids} grids, {3 * grids - 6} equations, "
           f"{loaded} loaded grids -> {args.path}")
 
 
