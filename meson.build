@@ -226,7 +226,7 @@ else
 endif
 
 # ── CUDA sparse solver backend (optional) ────────────────────────────────────
-# Requires: CUDA toolkit >= 11.0 with cuDSS >= 0.7.
+# Requires: CUDA toolkit >= 11.0 with cuDSS >= 0.8 (0.8 renamed the reordering and hybrid-memory config names).
 # The CUDA compiler (nvcc) is registered via add_languages(); when it is absent
 # the entire block is skipped and the build proceeds without CUDA support.
 have_cuda_compiler = add_languages('cuda', required: false, native: false)
