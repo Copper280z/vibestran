@@ -73,6 +73,16 @@ public:
                             std::span<const double> ke,
                             SparseMatrixBuilder& K_builder) const;
 
+    /// The reduced equations apply_to_stiffness() gives an element's matrix to, as it
+    /// would hand them to the builder: one per unconstrained element DOF when none is
+    /// a dependent DOF, and otherwise each independent equation the element reaches
+    /// through its constraints, once. Assembly by windows of rows uses this to tell
+    /// which windows an element is needed in without forming its matrix.
+    /// @param gdofs_full  Pre-MPC eq indices from full_dof_map().
+    /// @param reduced     Replaced with those equations, in no particular order.
+    void reduced_equations(std::span<const EqIndex> gdofs_full,
+                           std::vector<EqIndex>& reduced) const;
+
     /// Transform element force contribution.
     /// @param gdofs_full  Pre-MPC eq indices from full_dof_map().
     /// @param fe          Element force vector (size ndof).

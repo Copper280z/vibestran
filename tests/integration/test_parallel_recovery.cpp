@@ -9,6 +9,7 @@
 #include "solver/solver_backend.hpp"
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <cstring>
 #include <format>
 #include <sstream>
 #include <string>
@@ -133,6 +134,45 @@ TEST(ParallelRecovery, ResultsAreIndependentOfTheThreadCountAndInElementOrder) {
     }
 #else
     GTEST_SKIP() << "built without TBB: recovery is serial";
+#endif
+}
+
+// A model whose element triplets would not fit in memory is assembled a window of rows
+// at a time, forming each element once for every window it reaches. The backend must
+// get the K it gets in one pass, to the bit, whatever the windows and the thread
+// count: here from shells, solids, bars, rods and springs, with the bottom of each
+// solid block tied to the plate by RBE2s, whose elements assemble to the plate's rows.
+TEST(ParallelAssembly, StiffnessAssembledByWindowsOfRowsIsTheSameToTheBit) {
+    const Model model = recovery_model();
+    const auto system = [&](const AssemblyMemory& memory) {
+        test::RecordingBackend::Record record;
+        LinearStaticSolver solver(std::make_unique<test::RecordingBackend>(record, /*solve_it=*/false));
+        solver.set_assembly_memory(memory);
+        (void)solver.solve(model);
+        return record;
+    };
+    const auto whole = system(AssemblyMemory{});
+    ASSERT_GT(whole.k.nnz, 500000);
+    ASSERT_TRUE(whole.k.stores_lower_triangle_only());
+    const auto expect_same = [&](const test::RecordingBackend::Record& other, const char* what) {
+        EXPECT_EQ(other.k.n, whole.k.n) << what;
+        EXPECT_EQ(other.k.nnz, whole.k.nnz) << what;
+        EXPECT_EQ(other.k.symmetry, whole.k.symmetry) << what;
+        EXPECT_TRUE(other.k.row_ptr == whole.k.row_ptr) << what;
+        EXPECT_TRUE(other.k.col_ind == whole.k.col_ind) << what;
+        ASSERT_EQ(other.k.values.size(), whole.k.values.size()) << what;
+        EXPECT_EQ(std::memcmp(other.k.values.data(), whole.k.values.data(), whole.k.values.size() * sizeof(double)), 0) << what;
+        EXPECT_TRUE(other.f == whole.f) << what;
+    };
+    // 64 KiB of triplets is about ten rows a window, so every element is formed for
+    // several windows; 4 MiB is a few windows, each with most of a block of solids.
+    const AssemblyMemory few_rows{0, std::size_t(1) << 16}, few_windows{0, std::size_t(1) << 22};
+    expect_same(system(few_rows), "windows of a few rows");
+    expect_same(system(few_windows), "a few windows");
+#ifdef HAVE_TBB
+    test::RecordingBackend::Record serial;
+    tbb::task_arena(1).execute([&] { serial = system(few_windows); });
+    expect_same(serial, "a few windows on one thread");
 #endif
 }
 

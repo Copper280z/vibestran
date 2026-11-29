@@ -404,6 +404,7 @@ solver_sources = files(
   # Core
   'src/core/logger.cpp',
   'src/core/threads.cpp',
+  'src/core/host_memory.cpp',
   'src/core/model.cpp',
   'src/core/quality_checks.cpp',
   'src/core/dof_map.cpp',
@@ -438,6 +439,7 @@ solver_sources = files(
   'src/solver/tangent_solver.cpp',
   'src/solver/analysis_support.cpp',
   'src/solver/linear_static.cpp',
+  'src/solver/assembly_memory.cpp',
   'src/solver/near_nullspace.cpp',
   'src/solver/linear_static_pressure.cpp',
   'src/solver/eigensolver_backend.cpp',

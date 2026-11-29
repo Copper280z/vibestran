@@ -19,6 +19,7 @@
 #include "elements/midside_nodes.hpp"
 #include "io/system_dump.hpp"
 #include "assembly_parallel.hpp"
+#include "core/host_memory.hpp"
 #include "solver/analysis_support.hpp"
 #include <Eigen/Dense>
 #include <format>
@@ -343,12 +344,12 @@ SubCaseResults LinearStaticSolver::solve_subcase(const Model &model,
                 sc.id, Ms(t2 - t1).count(), n);
 
   // 3. Assemble global K and F using pre-MPC dof_map
-  SparseMatrixBuilder K_builder(n);
   std::vector<double> F(static_cast<size_t>(n), 0.0);
 
-  assemble(model, sc, mpc_handler, K_builder, F);
+  auto csr = assemble(model, sc, mpc_handler, F);
+  // What assembly freed, so that it is not still resident beside the solver's arrays.
+  release_freed_memory();
   const auto t3 = Clock::now();
-  spdlog::debug("[subcase {}] assemble K: {:.3f} ms", sc.id, Ms(t3 - t2).count());
 
   apply_point_loads(model, sc, mpc_handler, F);
   const auto t4 = Clock::now();
@@ -364,15 +365,10 @@ SubCaseResults LinearStaticSolver::solve_subcase(const Model &model,
   spdlog::debug("[subcase {}] apply_inertial_loads: {:.3f} ms", sc.id,
                 Ms(t4c - t4b).count());
 
-  apply_thermal_loads(model, sc, mpc_handler, K_builder, F);
-  const auto t5 = Clock::now();
-  spdlog::debug("[subcase {}] apply_thermal_loads: {:.3f} ms", sc.id,
-                Ms(t5 - t4c).count());
-
-  // 4. Build CSR
-  auto csr = K_builder.build_csr();
+  apply_thermal_loads(model, sc, mpc_handler, F);
   const auto t5b = Clock::now();
-  spdlog::debug("[subcase {}] build_csr: {:.3f} ms  ({} nnz)", sc.id, Ms(t5b - t5).count(), csr.nnz);
+  spdlog::debug("[subcase {}] apply_thermal_loads: {:.3f} ms", sc.id,
+                Ms(t5b - t4c).count());
 
   const SparseMatrixBuilder::CsrData* solve_csr = &csr;
   SparseMatrixBuilder::CsrData expanded_csr;
@@ -573,13 +569,16 @@ void LinearStaticSolver::build_mpc_system(const Model &model,
                             /*use_spc_values=*/true);
 }
 
-void LinearStaticSolver::assemble(const Model &model, const SubCase & /*sc*/,
-                                  const MpcHandler &mpc_handler,
-                                  SparseMatrixBuilder &K_builder,
-                                  std::vector<double> &F) {
-  detail::assemble_element_matrix(
-      model, mpc_handler, K_builder,
-      [](const ElementBase &elem) { return elem.stiffness_matrix(); });
+SparseMatrixBuilder::CsrData LinearStaticSolver::assemble(const Model &model, const SubCase &sc,
+                                                          const MpcHandler &mpc_handler,
+                                                          std::vector<double> &F) {
+  auto assembled = detail::assemble_element_csr(
+      model, mpc_handler, mpc_handler.num_reduced(),
+      [](const ElementBase &elem) { return elem.stiffness_matrix(); },
+      assembly_memory_ ? *assembly_memory_ : default_assembly_memory());
+  spdlog::debug("[subcase {}] assemble K: {:.3f} ms{}", sc.id, assembled.element_ms,
+                assembled.windows > 1 ? std::format("  ({} windows of rows)", assembled.windows) : "");
+  spdlog::debug("[subcase {}] build_csr: {:.3f} ms  ({} nnz)", sc.id, assembled.csr_ms, assembled.csr.nnz);
 
   if (mpc_handler.has_affine_offsets()) {
     const DofMap& full_dof_map = mpc_handler.full_dof_map();
@@ -590,6 +589,7 @@ void LinearStaticSolver::assemble(const Model &model, const SubCase & /*sc*/,
       mpc_handler.apply_prescribed_displacement_load(gdofs, ke, F);
     }
   }
+  return std::move(assembled.csr);
 }
 
 void LinearStaticSolver::apply_point_loads(const Model &model,
@@ -771,8 +771,7 @@ void LinearStaticSolver::apply_inertial_loads(const Model &model,
 
 void LinearStaticSolver::apply_thermal_loads(
     const Model &model, const SubCase &sc,
-    const MpcHandler &mpc_handler,
-    SparseMatrixBuilder & /*K_builder*/, std::vector<double> &F) {
+    const MpcHandler &mpc_handler, std::vector<double> &F) {
   // Build nodal temperature map from TEMP cards and/or TEMPD defaults.
   // TEMPERATURE(LOAD) selects the temperature set; if not specified, fall back
   // to the structural load set for backward compatibility.

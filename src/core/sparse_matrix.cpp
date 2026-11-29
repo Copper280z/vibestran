@@ -27,6 +27,9 @@ void SparseMatrixBuilder::add_element_stiffness(
   for (int i = 0; i < n; ++i) {
     if (global_dofs[i] == CONSTRAINED_DOF)
       continue;
+    // Every triplet of this pass has global_dofs[i] as its row.
+    if (global_dofs[i] < first_row_ || global_dofs[i] >= last_row_)
+      continue;
     for (int j = 0; j < n; ++j) {
       if (global_dofs[j] == CONSTRAINED_DOF)
         continue;
@@ -83,6 +86,18 @@ template <class Body> void for_each_index(size_t n, const Body &body) {
 } // namespace
 
 SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
+  RowBlock rows = build_rows(0, size_);
+  CsrData csr;
+  csr.n = size_;
+  csr.nnz = static_cast<int>(rows.col_ind.size());
+  csr.row_ptr = std::move(rows.row_ptr);
+  csr.col_ind = std::move(rows.col_ind);
+  csr.values = std::move(rows.values);
+  csr.symmetry = rows.has_upper ? SymmetryStorage::Full : SymmetryStorage::Lower;
+  return csr;
+}
+
+SparseMatrixBuilder::RowBlock SparseMatrixBuilder::build_rows(int first_row, int last_row) {
   // A stable counting sort by row. Contiguous groups of triplets each count their
   // own rows, which tells each group where in a row its triplets go, so they scatter
   // at the same time and still arrive in insertion order, however many groups there
@@ -106,7 +121,9 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
     group_parts.push_back(p);
   }
 
-  const auto n = static_cast<size_t>(size_);
+  // Counted from the block's first row, so a window of rows costs its own rows.
+  const auto n = static_cast<size_t>(last_row - first_row);
+  const auto local = [first_row](const Triplet &t) { return static_cast<size_t>(t.row - first_row); };
   // Positions are size_t: duplicates are not summed yet, so there can be more
   // triplets than an int counts, on a matrix whose nonzeros still fit one.
   std::vector<std::vector<size_t>> cursor(group_count);
@@ -115,7 +132,7 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
     cursor[g].assign(n, 0);
     for (size_t p = group_parts[g]; p < group_parts[g + 1]; ++p)
       for (const Triplet &t : merged_[p]) {
-        ++cursor[g][static_cast<size_t>(t.row)];
+        ++cursor[g][local(t)];
         if (t.row < t.col)
           has_upper[g] = 1;
       }
@@ -138,7 +155,7 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
   for_each_index(group_count, [&](size_t g) {
     for (size_t p = group_parts[g]; p < group_parts[g + 1]; ++p) {
       for (const Triplet &t : merged_[p])
-        staged[cursor[g][static_cast<size_t>(t.row)]++] = t;
+        staged[cursor[g][local(t)]++] = t;
       merged_[p] = {};
     }
     cursor[g] = {};
@@ -147,9 +164,9 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
 
   // Each row's entries by column, duplicates summed in insertion order. Rows hold a
   // few hundred triplets at most, so sorting them takes little memory bandwidth.
-  CsrData csr;
-  csr.n = size_;
-  csr.row_ptr.assign(n + 1, 0);
+  RowBlock out;
+  out.first_row = first_row;
+  out.row_ptr.assign(n + 1, 0);
   for_each_index(n, [&](size_t row) {
     Triplet *const begin = staged.get() + row_start[row];
     Triplet *const end = staged.get() + row_start[row + 1];
@@ -158,33 +175,70 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::build_csr() {
     for (const Triplet *t = begin; t != end; ++t)
       if (t == begin || t->col != (t - 1)->col)
         ++unique;
-    csr.row_ptr[row + 1] = unique;
+    out.row_ptr[row + 1] = unique;
   });
-  const size_t nnz = std::accumulate(csr.row_ptr.begin(), csr.row_ptr.end(), size_t(0));
+  const size_t nnz = std::accumulate(out.row_ptr.begin(), out.row_ptr.end(), size_t(0));
   if (nnz > static_cast<size_t>(std::numeric_limits<int>::max()))
     throw std::length_error(std::format("SparseMatrixBuilder: a matrix of {} rows has {} nonzeros, more than CSR's int indices can hold",
                                         n, nnz));
-  std::partial_sum(csr.row_ptr.begin(), csr.row_ptr.end(), csr.row_ptr.begin());
-  csr.nnz = static_cast<int>(nnz);
-  csr.col_ind.resize(nnz);
-  csr.values.resize(nnz);
+  std::partial_sum(out.row_ptr.begin(), out.row_ptr.end(), out.row_ptr.begin());
+  out.col_ind.resize(nnz);
+  out.values.resize(nnz);
   for_each_index(n, [&](size_t row) {
-    auto out = static_cast<size_t>(csr.row_ptr[row]);
+    auto at = static_cast<size_t>(out.row_ptr[row]);
     const Triplet *const begin = staged.get() + row_start[row];
     const Triplet *const end = staged.get() + row_start[row + 1];
     for (const Triplet *t = begin; t != end; ++t) {
       if (t != begin && t->col == (t - 1)->col) {
-        csr.values[out - 1] += t->value;
+        out.values[at - 1] += t->value;
       } else {
-        csr.col_ind[out] = t->col;
-        csr.values[out] = t->value;
-        ++out;
+        out.col_ind[at] = t->col;
+        out.values[at] = t->value;
+        ++at;
       }
     }
   });
-  const bool lower_only = std::ranges::none_of(has_upper, [](char upper) { return upper != 0; });
-  csr.symmetry = lower_only ? SymmetryStorage::Lower : SymmetryStorage::Full;
+  out.has_upper = std::ranges::any_of(has_upper, [](char upper) { return upper != 0; });
+  return out;
+}
 
+SparseMatrixBuilder::CsrData SparseMatrixBuilder::join_rows(int size, std::vector<RowBlock> &&blocks) {
+  size_t nnz = 0;
+  for (const RowBlock &block : blocks)
+    nnz += block.col_ind.size();
+  if (nnz > static_cast<size_t>(std::numeric_limits<int>::max()))
+    throw std::length_error(std::format("SparseMatrixBuilder: a matrix of {} rows has {} nonzeros, more than CSR's int indices can hold",
+                                        size, nnz));
+  CsrData csr;
+  csr.n = size;
+  csr.nnz = static_cast<int>(nnz);
+  csr.row_ptr.assign(static_cast<size_t>(size) + 1, 0);
+  // Reserved, not resized: the pages are first touched as each block is copied in,
+  // after which the block's own are returned.
+  csr.col_ind.reserve(nnz);
+  csr.values.reserve(nnz);
+  bool has_upper = false;
+  int next_row = 0;
+  for (RowBlock &block : blocks) {
+    const int rows = static_cast<int>(block.row_ptr.size()) - 1;
+    if (block.first_row != next_row || rows < 0 || next_row + rows > size)
+      throw std::invalid_argument(std::format("SparseMatrixBuilder: a block of {} rows from row {} does not follow row {} of {}",
+                                              rows, block.first_row, next_row, size));
+    const int offset = static_cast<int>(csr.col_ind.size());
+    for (int row = 0; row < rows; ++row)
+      csr.row_ptr[static_cast<size_t>(next_row + row) + 1] = offset + block.row_ptr[static_cast<size_t>(row) + 1];
+    csr.col_ind.insert(csr.col_ind.end(), block.col_ind.begin(), block.col_ind.end());
+    block.col_ind = {};
+    csr.values.insert(csr.values.end(), block.values.begin(), block.values.end());
+    block.values = {};
+    block.row_ptr = {};
+    has_upper = has_upper || block.has_upper;
+    next_row += rows;
+  }
+  if (next_row != size)
+    throw std::invalid_argument(std::format("SparseMatrixBuilder: blocks hold {} of {} rows", next_row, size));
+  blocks.clear();
+  csr.symmetry = has_upper ? SymmetryStorage::Full : SymmetryStorage::Lower;
   return csr;
 }
 

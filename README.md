@@ -183,6 +183,11 @@ modes, `rigid` leaves those out, and `constant` uses half the memory but fails o
 shells and solids. It changes speed and memory, never the solution. cuDSS's device limit is
 `VIBESTRAN_CUDSS_DEVICE_MEMORY_MIB`. See [PCG_LARGE_DECKS.md](PCG_LARGE_DECKS.md).
 
+A SOL 101 stiffness matrix whose element contributions would take more than a quarter of
+physical memory before they are summed is assembled a window of rows at a time, each
+window within an eighth. The matrix is the same bit for bit, for about 1% more run time.
+`VIBESTRAN_ASSEMBLY_MEMORY_MIB` sets both limits.
+
 ### Solution accuracy
 
 A direct solve is one backward-stable factorization and solve, as in Nastran. Each SOL 101

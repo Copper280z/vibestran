@@ -15,6 +15,7 @@
 #include "core/model.hpp"
 #include "core/sparse_matrix.hpp"
 #include "io/results.hpp"
+#include "solver/assembly_memory.hpp"
 #include "solver/solver_backend.hpp"
 #include <memory>
 #include <optional>
@@ -54,10 +55,17 @@ public:
     // cppcheck-suppress unusedFunction -- called from main.cpp
     void set_amg_modes(std::optional<AmgModes> modes) { amg_modes_ = modes; }
 
+    /// The memory element triplets may take during assembly, over the default
+    /// (solver/assembly_memory.hpp). Only used in tests, to assemble a small model
+    /// by windows of rows.
+    // cppcheck-suppress unusedFunction -- called from test_parallel_recovery.cpp, which Eigen stops cppcheck on
+    void set_assembly_memory(const AssemblyMemory& memory) { assembly_memory_ = memory; }
+
 private:
     std::unique_ptr<SolverBackend> backend_;
     std::string dump_prefix_;
     std::optional<AmgModes> amg_modes_;
+    std::optional<AssemblyMemory> assembly_memory_;
 
     SubCaseResults solve_subcase(const Model& model, const SubCase& sc,
                                  SolveSummary& summary);
@@ -72,12 +80,14 @@ private:
                           std::span<const Spc> spcs, DofMap& dof_map,
                           MpcHandler& mpc_handler);
 
-    /// Assemble K and F using the pre-MPC dof_map (from mpc_handler.full_dof_map()).
-    void assemble(const Model& model,
-                  const SubCase& sc,
-                  const MpcHandler& mpc_handler,
-                  SparseMatrixBuilder& K_builder,
-                  std::vector<double>& F);
+    /// Assemble K, of mpc_handler.num_reduced() equations, using the pre-MPC dof_map
+    /// (from mpc_handler.full_dof_map()), and add to F the loads of prescribed
+    /// displacements. A model whose element triplets would not fit in memory is
+    /// assembled a window of rows at a time, to the same matrix.
+    SparseMatrixBuilder::CsrData assemble(const Model& model,
+                                          const SubCase& sc,
+                                          const MpcHandler& mpc_handler,
+                                          std::vector<double>& F);
 
     /// Apply concentrated loads (FORCE, MOMENT) to F via MpcHandler
     void apply_point_loads(const Model& model,
@@ -101,7 +111,6 @@ private:
     void apply_thermal_loads(const Model& model,
                              const SubCase& sc,
                              const MpcHandler& mpc_handler,
-                             SparseMatrixBuilder& K_builder,
                              std::vector<double>& F);
 
     /// Recover stresses and displacements from full (pre-MPC) dof_map + u_free
