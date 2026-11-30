@@ -8,6 +8,7 @@
 #ifdef HAVE_TBB
 #include <tbb/task_arena.h>
 #endif
+#include "core/release_storage.hpp"
 #include "core/sparse_matrix.hpp"
 #include "solver/solver_backend.hpp"
 #include "core/dof_map.hpp"
@@ -231,6 +232,20 @@ TEST(SparseMatrixBuilder, JoinedRowsAreFullWhenAnyWindowHasAnEntryAboveTheDiagon
 
 // Blocks that leave rows out, or come out of order, are a mistake in the caller that
 // would otherwise give a matrix with rows silently empty or misplaced.
+// join_rows() promises the matrix and one block at its peak, not the matrix twice, which
+// holds only if a block's arrays are given back as they are copied. Assigning {} to a
+// vector empties it and keeps its allocation, so that is what release_storage() is for.
+TEST(SparseMatrixBuilder, ReleaseStorageGivesBackTheAllocation) {
+    std::vector<double> values(4096, 1.0);
+    std::vector<int> columns(4096, 7);
+    release_storage(values);
+    release_storage(columns);
+    EXPECT_TRUE(values.empty());
+    EXPECT_EQ(values.capacity(), 0u);
+    EXPECT_TRUE(columns.empty());
+    EXPECT_EQ(columns.capacity(), 0u);
+}
+
 TEST(SparseMatrixBuilder, JoinRowsRejectsBlocksThatAreNotTheWholeMatrixInOrder) {
     const auto block = [](int first, int last) {
         SparseMatrixBuilder builder(6);
@@ -238,7 +253,7 @@ TEST(SparseMatrixBuilder, JoinRowsRejectsBlocksThatAreNotTheWholeMatrixInOrder) 
         for (int row = 0; row < 6; ++row) builder.add(row, row, 1.0);
         return builder.build_rows(first, last);
     };
-    const auto join = [&](std::vector<std::pair<int, int>> ranges) {
+    const auto join = [&](const std::vector<std::pair<int, int>>& ranges) {
         std::vector<SparseMatrixBuilder::RowBlock> blocks;
         for (const auto& [first, last] : ranges) blocks.push_back(block(first, last));
         return SparseMatrixBuilder::join_rows(6, std::move(blocks));
