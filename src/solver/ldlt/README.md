@@ -1,4 +1,4 @@
-<!-- Vendored from the ldlt library, branch perf-pass, commit 95a6ad4. Only the sources and the
+<!-- Vendored from the ldlt library, branch perf-pass, commit 29bd918. Only the sources and the
      tests that need no fixtures are here; src/solver/ldlt/meson.build replaces its build. -->
 # ldlt - supernodal sparse LDL^T solver (C11)
 
@@ -30,11 +30,9 @@ indefinite but stable without pivoting. Nothing checks that stability, so use th
 if you don't know: an unstable factorization can return wrong signs in D and a bad solution
 without any error. `require_pd` returns `LDLT_ERR_INDEFINITE` on any pivot that isn't positive.
 
-A pivot that comes out exactly zero is held: that unknown is fixed at zero, as if constrained,
-and everything else is solved exactly as if its row and column had been deleted. `ldlt_get_held`
-lists those rows. Holding a pivot says nothing about whether a load on that unknown is carried, so
-check the residual of the solve if the matrix may be singular. A pivot that is only nearly zero
-isn't held: look at `max_ratio` from `ldlt_get_info`, the largest |A_ii / D_i|.
+A pivot that comes out exactly zero is held, and a held or nearly zero pivot is refused (see
+below). A row with a zero diagonal, such as a Lagrange multiplier's, has a zero pivot whenever it is
+eliminated before the rows it couples to, so constrained systems need pivoting.
 
 ### With pivoting (`LDLT_PIVOT_THRESHOLD`)
 
@@ -42,7 +40,8 @@ For indefinite matrices. The matrix is scaled symmetrically, then each pivot mus
 below 1/u, where u is `pivot_threshold` (default 0.01). Columns go through in blocks that are tried
 without pivoting and checked afterwards. A block that fails takes 1x1 and 2x2 pivots one at a time.
 A column with no acceptable pivot in its front is delayed to the parent's front, and at a root the
-largest remaining entries are used. A column that is negligible throughout is held.
+largest remaining entries are used. A column that is negligible throughout is held, which means
+the matrix is singular.
 
 Delays add fill that the analysis can't predict, so `ldlt_lnz` is only the unpivoted figure; use
 `lnz` from `ldlt_get_info` for what was stored. The smaller u is, the less fill and time and the
@@ -50,10 +49,39 @@ worse the backward error. Entries of L up to 100 can cost a couple of digits, so
 and refine if you need them back. Positive definite matrices also work, at some extra cost, and
 can take delays they don't need if their diagonal varies widely.
 
+### Small pivots and singular matrices
+
+A pivot is too small when it is held or when `pivot_ratio` passes `pivot_ratio_limit` (default
+1e11). `pivot_ratio` is, over every pivot, the largest entry in its rows divided by the magnitude
+of its smallest eigenvalue: |d| for a 1x1 pivot, and the smaller eigenvalue of the block for a 2x2
+one. With pivoting it is measured on the scaled matrix. A singular matrix in floating point rarely
+leaves an exact zero pivot, but it leaves one at roundoff, which puts `pivot_ratio` at 1e13 or
+more. Matrices that aren't singular stay well below the default: up to 1.3e9 on the SuiteSparse
+fixtures in `matrices/manifest.txt`.
+
+What a small pivot means depends on the path, so the status does too:
+
+- Without pivoting, `ldlt_factorize` returns `LDLT_ERR_SMALL_PIVOT`. The matrix is singular, or it
+  needs pivoting: a nonsingular matrix can still hit a zero pivot in the order it was given, as a
+  multiplier row eliminated before its constraint's rows does. For a positive definite matrix it
+  means singular. Refactor with `LDLT_PIVOT_THRESHOLD` to tell which.
+- With pivoting, it returns `LDLT_ERR_SINGULAR`. The pivoting keeps L bounded, so a pivot at
+  roundoff means the matrix is singular to working precision.
+
+`max_ratio`, the largest |A_ii / D_i|, is not enough on its own. It skips 2x2 pivots, whose
+diagonal can stay near 1 while the block is singular, and it reads 0 on a row with a zero
+diagonal.
+
+Set `allow_small_pivots` to factor anyway. Held pivots are then fixed at zero, as if constrained,
+and everything else is solved as if their rows and columns had been deleted; `ldlt_get_held` lists
+them. Check the residual of every solve: holding a pivot says nothing about whether a load on that
+unknown is carried, and a pivot past `pivot_ratio_limit` is roundoff.
+
 ### Results
 
 `ldlt_get_info` gives inertia (by Sylvester's law, the signs of the matrix's eigenvalues), counts of
-held, 2x2 and delayed pivots, stored entries, and the largest |A_ii / D_i| with its row.
+held, 2x2 and delayed pivots, stored entries, the largest |A_ii / D_i| and `pivot_ratio`, each
+with its row.
 `ldlt_get_perm` gives the elimination order and `ldlt_get_d` gives D by row of A, with scaling
 undone and each 2x2 pivot's partner.
 

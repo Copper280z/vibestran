@@ -189,6 +189,9 @@ private:
     options.ordering = ordering_;
     options.pivot = pivot;
     options.require_pd = require_spd_ ? 1 : 0;
+    // Vibestran judges a singular matrix itself, from the pivot report and the residual, and
+    // writes results under a fatal message, so the library must not refuse it.
+    options.allow_small_pivots = 1;
     // Explicit, because the library would otherwise leave OpenBLAS at its own default.
     options.nthreads = solver_threads();
     return options;

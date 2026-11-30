@@ -43,6 +43,11 @@ ldlt_options options(ldlt_ordering order, ldlt_pivot_strategy pivot = LDLT_PIVOT
     return opt;
 }
 
+/* What a too-small pivot returns: only pivoting can say the matrix is singular. */
+ldlt_status refused(ldlt_pivot_strategy pivot) {
+    return pivot == LDLT_PIVOT_THRESHOLD ? LDLT_ERR_SINGULAR : LDLT_ERR_SMALL_PIVOT;
+}
+
 CSCLower from_triplets(int32_t n, std::vector<std::tuple<int32_t, int32_t, double>> t) {
     for (auto &[i, j, v] : t) if (i < j) std::swap(i, j);
     std::sort(t.begin(), t.end(), [](const auto &a, const auto &b) {
@@ -559,10 +564,15 @@ TEST(Factor, DenseFrontsWithoutPivoting) {
     }
 }
 
-/* A free-free spring chain: the classic singular stiffness matrix. */
+/* A free-free spring chain: the classic singular stiffness matrix. Refused by default; with
+   allow_small_pivots, its exact zero pivot is held. */
 TEST(Held, ZeroPivotActsAsAConstraint) {
     auto A = from_triplets(3, {{0, 0, 1.0}, {1, 0, -1.0}, {1, 1, 2.0}, {2, 1, -1.0}, {2, 2, 1.0}});
+    Fac D; run(D, A, options(LDLT_ORDER_NATURAL));
+    EXPECT_EQ(D.factor, LDLT_ERR_SMALL_PIVOT);
+    EXPECT_EQ(D.N, nullptr);
     auto opt = options(LDLT_ORDER_NATURAL);
+    opt.allow_small_pivots = 1;
     Fac R; run(R, A, opt);
     ASSERT_EQ(R.factor, LDLT_OK);
     auto I = info_of(R.N);
@@ -593,6 +603,7 @@ TEST(Held, ZeroPivotActsAsAConstraint) {
 
     auto pd = options(LDLT_ORDER_NATURAL);
     pd.require_pd = 1;
+    pd.allow_small_pivots = 1;
     Fac P; run(P, A, pd);
     EXPECT_EQ(P.factor, LDLT_ERR_INDEFINITE);
 }
@@ -620,7 +631,11 @@ TEST(Held, MatchesDeletingTheRowAndColumn) {
 
     for (auto pivot : {LDLT_PIVOT_NONE, LDLT_PIVOT_THRESHOLD}) {
         for (auto order : {LDLT_ORDER_NATURAL, LDLT_ORDER_AUTO}) {
-            Fac R; run(R, A, options(order, pivot));
+            Fac D; run(D, A, options(order, pivot));
+            EXPECT_EQ(D.factor, refused(pivot));
+            auto opt = options(order, pivot);
+            opt.allow_small_pivots = 1;
+            Fac R; run(R, A, opt);
             ASSERT_EQ(R.factor, LDLT_OK);
             int32_t held = -1;
             ASSERT_EQ(ldlt_get_held(R.N, &held), 1);
@@ -643,7 +658,9 @@ TEST(Held, MatchesDeletingTheRowAndColumn) {
 
 TEST(Held, AllZeroMatrixWithPivoting) {
     auto A = from_triplets(4, {{0, 0, 0.0}, {1, 0, 0.0}, {1, 1, 0.0}, {2, 2, 3.0}, {3, 3, 0.0}});
-    Fac R; run(R, A, options(LDLT_ORDER_NATURAL, LDLT_PIVOT_THRESHOLD));
+    auto opt = options(LDLT_ORDER_NATURAL, LDLT_PIVOT_THRESHOLD);
+    opt.allow_small_pivots = 1;
+    Fac R; run(R, A, opt);
     ASSERT_EQ(R.factor, LDLT_OK);
     auto I = info_of(R.N);
     EXPECT_EQ(I.n_zero, 3);
@@ -889,4 +906,291 @@ TEST(MatrixMarket, RejectsAnOutOfRangeIndex) {
     auto p = write_mm("ldlt_bad.mtx", "%%MatrixMarket matrix coordinate real symmetric\n2 2 1\n3 1 1.0\n");
     int32_t n, *Ap, *Ai; double *Ax;
     EXPECT_EQ(ldlt_read_mm_symmetric(p.c_str(), &n, &Ap, &Ai, &Ax), LDLT_ERR_INPUT);
+}
+
+/* Too-small pivots. Each singular matrix here is refused by default: LDLT_ERR_SINGULAR with
+   pivoting, LDLT_ERR_SMALL_PIVOT without. The nonsingular matrix next to it is accepted, except
+   where it needs pivoting and is factored without. Before pivot_ratio, all of the singular
+   ones came back LDLT_OK with solutions in the 1e9 to 1e16 range. */
+
+/* Springs between neighbours of an nx x ny grid (ny = 1 is a chain), stiffness random in
+   [1e6, 2e6) so that elimination is inexact and a singular matrix leaves a roundoff pivot,
+   not an exact zero. Free, the matrix is singular with rigid translation as its null vector;
+   grounded at unknown 0, it is positive definite. */
+static CSCLower spring_grid(int32_t nx, int32_t ny, bool grounded, unsigned seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> stiffness(1e6, 2e6);
+    std::vector<std::tuple<int32_t, int32_t, double>> t;
+    auto spring = [&](int32_t a, int32_t b) {
+        double k = stiffness(rng);
+        t.emplace_back(a, a, k);
+        t.emplace_back(b, b, k);
+        t.emplace_back(b, a, -k);
+    };
+    for (int32_t y = 0; y < ny; ++y)
+        for (int32_t x = 0; x < nx; ++x) {
+            int32_t a = x + nx * y;
+            if (x + 1 < nx) spring(a, a + 1);
+            if (y + 1 < ny) spring(a, a + nx);
+        }
+    if (grounded) t.emplace_back(0, 0, 1e6);
+    return from_triplets(nx * ny, std::move(t));
+}
+
+TEST(Singular, FreeSpringStructuresAreRefused) {
+    for (auto [nx, ny] : {std::pair(300, 1), std::pair(30, 30)}) {
+        auto Free = spring_grid(nx, ny, false, 7);
+        auto Grounded = spring_grid(nx, ny, true, 7);
+        for (auto pivot : {LDLT_PIVOT_NONE, LDLT_PIVOT_THRESHOLD}) {
+            for (auto order : {LDLT_ORDER_NATURAL, LDLT_ORDER_AUTO}) {
+                SCOPED_TRACE(testing::Message() << nx << "x" << ny << " pivot " << pivot
+                                                << " order " << order);
+                Fac D; run(D, Free, options(order, pivot));
+                EXPECT_EQ(D.factor, refused(pivot));
+                EXPECT_EQ(D.N, nullptr);
+
+                /* Factored anyway, nothing is held: the evidence is the size of pivot_ratio. */
+                auto opt = options(order, pivot);
+                opt.allow_small_pivots = 1;
+                Fac A; run(A, Free, opt);
+                ASSERT_EQ(A.factor, LDLT_OK);
+                auto I = info_of(A.N);
+                EXPECT_EQ(I.n_zero, 0);
+                EXPECT_GT(I.pivot_ratio, 1e12);
+                EXPECT_GE(I.pivot_ratio_row, 0);
+
+                Fac G; run(G, Grounded, options(order, pivot));
+                ASSERT_EQ(G.factor, LDLT_OK);
+                auto J = info_of(G.N);
+                EXPECT_LT(J.pivot_ratio, 1e4);
+                auto b = random_vector(Grounded.n, 8);
+                auto x = b;
+                ASSERT_EQ(ldlt_solve(G.N, 1, x.data(), Grounded.n), LDLT_OK);
+                EXPECT_LT(backward_error(Grounded, x, b), 1e-14);
+            }
+        }
+    }
+}
+
+/* [[0, B], [B^T, 0]] with B = [[1, 1], [1, 1 + a]]. B's diagonal stays near 1 as a goes to
+   zero while B becomes singular. The zero diagonal forces 2 x 2 pivots: the first takes one
+   of the pairs (0, 2) or (1, 3), which leaves about [[0, a], [a, 0]] on the other, so the
+   second pivot's eigenvalues are about +-a. max_ratio only looks at 1 x 1 pivots and sees
+   nothing. */
+static CSCLower reporters_block(double a) {
+    return from_triplets(4, {{0, 0, 0.0}, {1, 1, 0.0}, {2, 2, 0.0}, {3, 3, 0.0},
+                             {2, 0, 1.0}, {3, 0, 1.0}, {2, 1, 1.0}, {3, 1, 1.0 + a}});
+}
+
+TEST(Singular, NearlySingular2x2PivotIsCaught) {
+    auto threshold = options(LDLT_ORDER_NATURAL, LDLT_PIVOT_THRESHOLD);
+    auto allowed = threshold;
+    allowed.allow_small_pivots = 1;
+
+    for (double a : {1e-14, 0.0}) {
+        SCOPED_TRACE(testing::Message() << "a = " << a);
+        Fac D; run(D, reporters_block(a), threshold);
+        EXPECT_EQ(D.factor, LDLT_ERR_SINGULAR);
+    }
+    /* Without pivoting the first pivot is an exact zero whatever a is, so this says only that
+       the matrix is singular or needs pivoting: at a = 0.5 it is nonsingular. */
+    for (double a : {1e-14, 0.0, 0.5}) {
+        Fac Z; run(Z, reporters_block(a), options(LDLT_ORDER_NATURAL));
+        EXPECT_EQ(Z.factor, LDLT_ERR_SMALL_PIVOT) << "a = " << a;
+    }
+
+    Fac A; run(A, reporters_block(1e-14), allowed);
+    ASSERT_EQ(A.factor, LDLT_OK);
+    auto I = info_of(A.N);
+    EXPECT_EQ(I.n_2x2, 2);
+    EXPECT_EQ(I.n_zero, 0);
+    EXPECT_EQ(I.max_ratio, 0.0);
+    EXPECT_GT(I.pivot_ratio, 1e13);
+    /* The row named is in the second block, whose off-diagonal is about a. */
+    double d[4], e[4];
+    int32_t partner[4];
+    ldlt_get_d(A.N, d, e, partner);
+    ASSERT_GE(I.pivot_ratio_row, 0);
+    EXPECT_NE(partner[I.pivot_ratio_row], -1);
+    EXPECT_LT(std::abs(e[I.pivot_ratio_row]), 1e-13);
+
+    /* At a = 0 the second block is exactly zero and both its unknowns are held. */
+    Fac H; run(H, reporters_block(0.0), allowed);
+    ASSERT_EQ(H.factor, LDLT_OK);
+    EXPECT_EQ(info_of(H.N).n_zero, 2);
+
+    /* Well away from singular, the same pivots are accepted and solve exactly. */
+    auto Ok = reporters_block(0.5);
+    Fac W; run(W, Ok, threshold);
+    ASSERT_EQ(W.factor, LDLT_OK);
+    auto J = info_of(W.N);
+    EXPECT_EQ(J.n_2x2, 2);
+    EXPECT_LT(J.pivot_ratio, 10.0);
+    std::vector<double> b = {1.0, -2.0, 3.0, 0.5}, x = b;
+    ASSERT_EQ(ldlt_solve(W.N, 1, x.data(), 4), LDLT_OK);
+    EXPECT_LT(backward_error(Ok, x, b), 1e-15);
+}
+
+/* [[0, C], [C^T, 0]] with C an m x m sum of `rank` random outer products: its eigenvalues are
+   +-the singular values of C, so it is singular when rank < m, and every pivot is 2 x 2. */
+static CSCLower zero_diagonal(int32_t m, int32_t rank, unsigned seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> val(-0.5, 0.5);
+    std::vector<double> C(static_cast<size_t>(m) * m, 0.0);
+    for (int32_t k = 0; k < rank; ++k) {
+        std::vector<double> u(m), v(m);
+        for (auto &e : u) e = val(rng);
+        for (auto &e : v) e = val(rng);
+        for (int32_t i = 0; i < m; ++i)
+            for (int32_t j = 0; j < m; ++j) C[i + static_cast<size_t>(j) * m] += u[i] * v[j];
+    }
+    std::vector<std::tuple<int32_t, int32_t, double>> t;
+    for (int32_t i = 0; i < 2 * m; ++i) t.emplace_back(i, i, 0.0);
+    for (int32_t i = 0; i < m; ++i)
+        for (int32_t j = 0; j < m; ++j) t.emplace_back(m + j, i, C[i + static_cast<size_t>(j) * m]);
+    return from_triplets(2 * m, std::move(t));
+}
+
+TEST(Singular, RankDeficientZeroDiagonalMatrix) {
+    const int32_t m = 20;
+    for (unsigned seed : {1u, 2u, 3u}) {
+        for (auto order : {LDLT_ORDER_NATURAL, LDLT_ORDER_AUTO}) {
+            SCOPED_TRACE(testing::Message() << "seed " << seed << " order " << order);
+            auto opt = options(order, LDLT_PIVOT_THRESHOLD);
+            for (int32_t rank : {m - 1, m - 3}) {
+                Fac D; run(D, zero_diagonal(m, rank, seed), opt);
+                EXPECT_EQ(D.factor, LDLT_ERR_SINGULAR) << "rank " << rank;
+            }
+            auto allowed = opt;
+            allowed.allow_small_pivots = 1;
+            Fac A; run(A, zero_diagonal(m, m - 1, seed), allowed);
+            ASSERT_EQ(A.factor, LDLT_OK);
+            auto I = info_of(A.N);
+            EXPECT_EQ(I.n_2x2 * 2 + I.n_zero, 2 * m);
+            EXPECT_EQ(I.max_ratio, 0.0);
+            EXPECT_GT(I.pivot_ratio, 1e12);
+
+            auto Full = zero_diagonal(m, m, seed);
+            Fac F; run(F, Full, opt);
+            ASSERT_EQ(F.factor, LDLT_OK);
+            EXPECT_EQ(info_of(F.N).n_2x2, m);
+            auto b = random_vector(2 * m, seed + 10);
+            auto x = b;
+            ASSERT_EQ(ldlt_solve(F.N, 1, x.data(), 2 * m), LDLT_OK);
+            EXPECT_LT(backward_error(Full, x, b), 1e-13);
+        }
+    }
+}
+
+/* A grounded spring chain of n unknowns plus one Lagrange multiplier per constraint
+   u[a] - u[b] = 0, each given `copies` times. The multipliers come after the displacements. */
+static CSCLower constrained_chain(int32_t n, const std::vector<std::pair<int32_t, int32_t>> &ties,
+                                  int32_t copies) {
+    auto K = spring_grid(n, 1, true, 11);
+    std::vector<std::tuple<int32_t, int32_t, double>> t;
+    for (int32_t j = 0; j < n; ++j)
+        for (int32_t p = K.Ap[j]; p < K.Ap[j + 1]; ++p) t.emplace_back(K.Ai[p], j, K.Ax[p]);
+    int32_t m = n;
+    for (auto [a, b] : ties)
+        for (int32_t c = 0; c < copies; ++c, ++m) {
+            t.emplace_back(m, m, 0.0);
+            t.emplace_back(m, a, 1.0);
+            t.emplace_back(m, b, -1.0);
+        }
+    return from_triplets(m, std::move(t));
+}
+
+/* The matrix is not singular, but without pivoting a multiplier eliminated before its
+   displacements has an exact zero pivot. Holding it would drop the constraint and return the
+   unconstrained solution, so it is refused as a small pivot. Eliminated after them, or with
+   pivoting, the constraint is honoured. */
+TEST(SmallPivot, ConstraintRowsNeedPivotingOrALateOrder) {
+    const int32_t n = 50, a = 10, b = 40;
+    auto A = constrained_chain(n, {{a, b}}, 1);
+    std::vector<double> rhs(n + 1, 0.0);
+    rhs[n - 1] = 1.0;
+    std::vector<int32_t> first(n + 1), last(n + 1);
+    first[0] = n;
+    for (int32_t i = 0; i < n; ++i) { first[i + 1] = i; last[i] = i; }
+    last[n] = n;
+
+    auto with = [&](const std::vector<int32_t> &perm, ldlt_pivot_strategy pivot) {
+        auto opt = options(LDLT_ORDER_USER, pivot);
+        opt.user_perm = perm.data();
+        return opt;
+    };
+    auto check_constrained = [&](const ldlt_options &opt) {
+        Fac R; run(R, A, opt);
+        ASSERT_EQ(R.factor, LDLT_OK);
+        auto x = rhs;
+        ASSERT_EQ(ldlt_solve(R.N, 1, x.data(), n + 1), LDLT_OK);
+        EXPECT_LT(backward_error(A, x, rhs), 1e-14);
+        EXPECT_NEAR(x[a], x[b], 1e-12 * std::abs(x[n - 1]));
+        EXPECT_NE(x[n], 0.0);  /* the constraint carries load */
+    };
+
+    Fac D; run(D, A, with(first, LDLT_PIVOT_NONE));
+    EXPECT_EQ(D.factor, LDLT_ERR_SMALL_PIVOT);
+
+    /* Factored anyway, the multiplier is held at zero and the constraint is ignored. */
+    auto allowed = with(first, LDLT_PIVOT_NONE);
+    allowed.allow_small_pivots = 1;
+    Fac H; run(H, A, allowed);
+    ASSERT_EQ(H.factor, LDLT_OK);
+    int32_t held = -1;
+    ASSERT_EQ(ldlt_get_held(H.N, &held), 1);
+    EXPECT_EQ(held, n);
+    auto x = rhs;
+    ASSERT_EQ(ldlt_solve(H.N, 1, x.data(), n + 1), LDLT_OK);
+    EXPECT_EQ(x[n], 0.0);
+    EXPECT_GT(std::abs(x[a] - x[b]), 0.1 * std::abs(x[n - 1]));
+
+    check_constrained(with(last, LDLT_PIVOT_NONE));
+    check_constrained(with(first, LDLT_PIVOT_THRESHOLD));
+    check_constrained(options(LDLT_ORDER_AUTO, LDLT_PIVOT_THRESHOLD));
+}
+
+/* The same constraint written twice makes the matrix singular although every load has a
+   solution. Refused by default. With allow_small_pivots, each copy is held or left with a
+   roundoff pivot, depending on the order, and the solve still honours the constraints. */
+TEST(Singular, RedundantConstraintIsHeldOnlyWhenAllowed) {
+    const int32_t n = 50;
+    auto A = constrained_chain(n, {{10, 40}, {20, 30}}, 2);
+    const int32_t size = A.n;
+    std::vector<double> rhs(size, 0.0);
+    rhs[n - 1] = 1.0;
+    for (auto order : {LDLT_ORDER_NATURAL, LDLT_ORDER_AUTO}) {
+        auto opt = options(order, LDLT_PIVOT_THRESHOLD);
+        Fac D; run(D, A, opt);
+        EXPECT_EQ(D.factor, LDLT_ERR_SINGULAR);
+        opt.allow_small_pivots = 1;
+        Fac R; run(R, A, opt);
+        ASSERT_EQ(R.factor, LDLT_OK);
+        auto I = info_of(R.N);
+        EXPECT_TRUE(I.n_zero > 0 || I.pivot_ratio > 1e12);
+        auto x = rhs;
+        ASSERT_EQ(ldlt_solve(R.N, 1, x.data(), size), LDLT_OK);
+        EXPECT_LT(backward_error(A, x, rhs), 1e-14);
+        EXPECT_NEAR(x[10], x[40], 1e-12 * std::abs(x[n - 1]));
+        EXPECT_NEAR(x[20], x[30], 1e-12 * std::abs(x[n - 1]));
+    }
+}
+
+/* Row 1's pivot is 1e-10 of its row's scale. That is within the default limit of 1e11 and is
+   refused once the limit is set below it, on both paths. */
+TEST(Singular, RatioLimitIsConfigurable) {
+    const double eps = 1e-10;
+    auto A = from_triplets(3, {{0, 0, 1.0}, {1, 0, 1.0}, {1, 1, 1.0 + eps}, {2, 2, 5.0}});
+    for (auto pivot : {LDLT_PIVOT_NONE, LDLT_PIVOT_THRESHOLD}) {
+        auto opt = options(LDLT_ORDER_NATURAL, pivot);
+        Fac R; run(R, A, opt);
+        ASSERT_EQ(R.factor, LDLT_OK);
+        auto I = info_of(R.N);
+        EXPECT_EQ(I.pivot_ratio_row, 1);
+        EXPECT_GT(I.pivot_ratio, 1e9);
+        EXPECT_LT(I.pivot_ratio, 1e11);
+        opt.pivot_ratio_limit = 1e9;
+        Fac Q; run(Q, A, opt);
+        EXPECT_EQ(Q.factor, refused(pivot));
+    }
 }

@@ -102,6 +102,8 @@ void ldlt_options_default(ldlt_options *opt) {
     opt->pivot = LDLT_PIVOT_NONE;
     opt->pivot_threshold = 0.0;
     opt->require_pd = 0;
+    opt->pivot_ratio_limit = 0.0;
+    opt->allow_small_pivots = 0;
 }
 
 const char *ldlt_status_str(ldlt_status s) {
@@ -111,6 +113,7 @@ const char *ldlt_status_str(ldlt_status s) {
     case LDLT_ERR_NOMEM: return "out of memory";
     case LDLT_ERR_INDEFINITE: return "matrix indefinite";
     case LDLT_ERR_SINGULAR: return "matrix singular";
+    case LDLT_ERR_SMALL_PIVOT: return "zero or small pivot: matrix singular or needs pivoting";
     case LDLT_ERR_NUMERIC: return "non-finite value during factorization";
     case LDLT_ERR_UNSUPPORTED: return "feature not supported";
     }

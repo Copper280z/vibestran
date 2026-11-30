@@ -147,6 +147,12 @@ typedef struct {
 } ldlt_schedule;
 
 double *ldlt_ws_doubles(double **p, size_t *cap, size_t need);
+
+/* The largest |entry| in each row of B, by permuted index; NULL when out of memory. */
+double *ldlt_row_max(const ldlt_symbolic *S, const double *Bx);
+/* s / |smallest eigenvalue| of the pivot [[d0, e], [e, d1]]. *second is set when that
+   eigenvalue's eigenvector leans on the pivot's second row. */
+double ldlt_block_ratio(double s, double d0, double e, double d1, int *second);
 void ldlt_ws_free(ldlt_thread_ws *ws);
 ldlt_status ldlt_schedule_build(const ldlt_symbolic *S, int nth, ldlt_schedule *P);
 void ldlt_schedule_free(ldlt_schedule *P);

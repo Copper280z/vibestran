@@ -19,9 +19,11 @@ typedef enum {
     LDLT_ERR_INPUT,
     LDLT_ERR_NOMEM,
     LDLT_ERR_INDEFINITE,
-    LDLT_ERR_SINGULAR,
+    LDLT_ERR_SINGULAR,  /* with pivoting: the matrix is singular to working precision */
     LDLT_ERR_UNSUPPORTED,
     LDLT_ERR_NUMERIC,   /* a NaN or infinity turned up during factorization */
+    LDLT_ERR_SMALL_PIVOT, /* without pivoting: a pivot was zero or too small. The matrix is
+                             singular, or it needs pivoting */
 } ldlt_status;
 
 typedef enum {
@@ -46,6 +48,8 @@ typedef struct {
     ldlt_pivot_strategy pivot;
     double   pivot_threshold;       /* u: entries of L stay under 1/u. <= 0 => 0.01, capped at 0.5 */
     int      require_pd;            /* if non-zero, fail on non-positive D */
+    double   pivot_ratio_limit;     /* a pivot_ratio above this is too small. <= 0 => 1e11 */
+    int      allow_small_pivots;    /* if non-zero, factor anyway: see below */
 } ldlt_options;
 
 void ldlt_options_default(ldlt_options *opt);
@@ -64,11 +68,22 @@ ldlt_status ldlt_factorize(const ldlt_symbolic *S,
                            const ldlt_options *opt,
                            ldlt_numeric **out);
 
-/* Without pivoting, a pivot that comes out exactly zero is held rather than an error: that
-   unknown is fixed at zero, as if constrained, and is reported by ldlt_get_held. Set
-   require_pd to get LDLT_ERR_INDEFINITE instead. Check the residual of a solve if the
-   matrix may be singular: holding a pivot says nothing about whether the load is carried.
-   With pivoting, a pivot is held when its whole column is negligible. */
+/* A pivot is too small when it is held or when pivot_ratio from ldlt_get_info passes
+   pivot_ratio_limit. Without pivoting, a pivot that comes out exactly zero is held, and a
+   small pivot returns LDLT_ERR_SMALL_PIVOT: the matrix is singular, or the order it was
+   eliminated in needs pivoting. A row with a zero diagonal, such as a Lagrange multiplier's,
+   has a zero pivot whenever it is eliminated before the rows it couples to. For a positive
+   definite matrix there is no such case, and a small pivot means it is singular. require_pd
+   still returns LDLT_ERR_INDEFINITE for a zero pivot.
+
+   With pivoting, a pivot is held when its whole column is negligible, and a small pivot
+   returns LDLT_ERR_SINGULAR: the pivoting keeps L bounded, so a pivot at roundoff means the
+   matrix is singular to working precision.
+
+   With allow_small_pivots set, the factorization goes ahead and returns LDLT_OK: held pivots
+   are fixed at zero, as if constrained, and reported by ldlt_get_held, and pivot_ratio says
+   how small the rest came. Check the residual of every solve then: holding a pivot says
+   nothing about whether the load is carried, and a pivot past pivot_ratio_limit is roundoff. */
 
 /* B is column-major, n rows, nrhs cols, leading dim ldb. Solved in place. */
 ldlt_status ldlt_solve(const ldlt_numeric *N,
@@ -92,6 +107,10 @@ typedef struct {
     int64_t lnz;                    /* stored entries of L, diagonal included */
     double  max_ratio;              /* largest |A_ii / D_i| over 1 x 1 pivots */
     int32_t max_ratio_row;          /* where, in the caller's numbering; -1 if none */
+    double  pivot_ratio;            /* largest s / |smallest eigenvalue| over all pivots, 1 x 1
+                                       and 2 x 2, s the largest entry in the pivot's rows of A
+                                       (of the scaled A, with pivoting); held pivots excluded */
+    int32_t pivot_ratio_row;        /* where, in the caller's numbering; -1 if none */
 } ldlt_factor_info;
 
 void ldlt_get_info(const ldlt_numeric *N, ldlt_factor_info *info);

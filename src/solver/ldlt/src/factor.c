@@ -39,6 +39,7 @@ extern int openblas_get_num_threads(void);
    is faster than eight up to about 5e6 flops and within a quarter of them at 2e7, a couple of
    milliseconds' work. With three such programs sharing the cores, a team is 30 to 100 times slower. */
 #define SERIAL_FLOPS 2e7
+#define PIVOT_RATIO_LIMIT 1e11  /* default for opt->pivot_ratio_limit */
 /* The start of the top fronts' buffers, which small fronts all share, gets its faults over with
    up front. Beyond this, the large fronts that reach it fill them in parallel anyway, and
    touching it all would keep memory resident that the upper triangles never use. */
@@ -436,9 +437,37 @@ static ldlt_status factorize_nopiv_phases(const ldlt_symbolic *S, ldlt_numeric *
     return status;
 }
 
-/* Inertia and the largest |A_ii / D_i| from D. */
-static void finish_info_nopiv(const ldlt_symbolic *S, ldlt_numeric *N, const double *Bx)
+double *ldlt_row_max(const ldlt_symbolic *S, const double *Bx)
 {
+    double *rmax = (double*)ldlt_calloc_array((size_t)S->n + 1, sizeof(double));
+    if (!rmax) return NULL;
+    for (int32_t j = 0; j < S->n; ++j)
+        for (int32_t p = S->Bp[j]; p < S->Bp[j+1]; ++p) {
+            double v = fabs(Bx[p]);
+            int32_t i = S->Bi[p];
+            if (v > rmax[i]) rmax[i] = v;
+            if (v > rmax[j]) rmax[j] = v;
+        }
+    return rmax;
+}
+
+double ldlt_block_ratio(double s, double d0, double e, double d1, int *second)
+{
+    double m = 0.5 * (d0 + d1), r = hypot(0.5 * (d0 - d1), e);
+    double big = m >= 0.0 ? m + r : m - r;   /* the eigenvalue of larger magnitude */
+    *second = 0;
+    if (big == 0.0) return INFINITY;
+    double small = (d0 * d1 - e * e) / big;  /* the other, without cancellation */
+    /* Its eigenvector is (e, small - d0). */
+    *second = fabs(small - d0) > fabs(e);
+    return s / fabs(small);
+}
+
+/* Inertia, the largest |A_ii / D_i| and the largest pivot ratio from D. */
+static ldlt_status finish_info_nopiv(const ldlt_symbolic *S, ldlt_numeric *N, const double *Bx)
+{
+    double *rmax = ldlt_row_max(S, Bx);
+    if (!rmax) return LDLT_ERR_NOMEM;
     ldlt_factor_info *fi = &N->info;
     for (int32_t j = 0; j < S->n; ++j) {
         double d = N->D[j];
@@ -447,7 +476,11 @@ static void finish_info_nopiv(const ldlt_symbolic *S, ldlt_numeric *N, const dou
         double aii = S->Bdiag[j] >= 0 ? fabs(Bx[S->Bdiag[j]]) : 0.0;
         double r = aii / fabs(d);
         if (r > fi->max_ratio) { fi->max_ratio = r; fi->max_ratio_row = S->perm[j]; }
+        double q = rmax[j] / fabs(d);
+        if (q > fi->pivot_ratio) { fi->pivot_ratio = q; fi->pivot_ratio_row = S->perm[j]; }
     }
+    free(rmax);
+    return LDLT_OK;
 }
 
 static ldlt_status remap_values(const ldlt_symbolic *S, const int32_t *Ap, const int32_t *Ai,
@@ -511,6 +544,7 @@ ldlt_status ldlt_factorize(const ldlt_symbolic *S,
     N->S = S;
     N->info.lnz = S->lnz;
     N->info.max_ratio_row = -1;
+    N->info.pivot_ratio_row = -1;
     st = ldlt_schedule_build(S, nth, &P);
     if (st != LDLT_OK) goto done;
 
@@ -538,9 +572,15 @@ ldlt_status ldlt_factorize(const ldlt_symbolic *S,
             if (P.nsub > 0) ldlt_blas_global_threads(1);
             st = factorize_nopiv_phases(S, N, Bx, &local, nth, &P, contrib, top_blas);
         }
-        if (st == LDLT_OK) finish_info_nopiv(S, N, Bx);
+        if (st == LDLT_OK) st = finish_info_nopiv(S, N, Bx);
     }
     ldlt_blas_global_threads(saved_blas);
+    if (st == LDLT_OK && !local.allow_small_pivots) {
+        double limit = local.pivot_ratio_limit > 0.0 ? local.pivot_ratio_limit : PIVOT_RATIO_LIMIT;
+        /* Only pivoting can tell a singular matrix from one that needs pivoting. */
+        if (N->info.n_zero > 0 || N->info.pivot_ratio > limit)
+            st = local.pivot == LDLT_PIVOT_THRESHOLD ? LDLT_ERR_SINGULAR : LDLT_ERR_SMALL_PIVOT;
+    }
 
 done:
     if (contrib) {

@@ -621,8 +621,11 @@ static ldlt_status factor_node(const ldlt_symbolic *S, ldlt_numeric *N, int32_t 
     return LDLT_OK;
 }
 
-static void finish_info(const ldlt_symbolic *S, ldlt_numeric *N, const double *Bx)
+static ldlt_status finish_info(const ldlt_symbolic *S, ldlt_numeric *N, const double *Bx)
 {
+    /* Bx is scaled, so a row's largest entry is about 1 and the pivots are in the same units. */
+    double *rmax = ldlt_row_max(S, Bx);
+    if (!rmax) return LDLT_ERR_NOMEM;
     ldlt_factor_info *fi = &N->info;
     fi->lnz = 0;
     for (int32_t s = 0; s < S->nsuper; ++s) {
@@ -637,6 +640,14 @@ static void finish_info(const ldlt_symbolic *S, ldlt_numeric *N, const double *B
                 if (det < 0.0) { fi->n_positive++; fi->n_negative++; }
                 else if (dc > 0.0) fi->n_positive += 2;
                 else fi->n_negative += 2;
+                int32_t v0 = node->vars[c], v1 = node->vars[c+1];
+                double rows = rmax[v0] > rmax[v1] ? rmax[v0] : rmax[v1];
+                int second;
+                double q = ldlt_block_ratio(rows, dc, node->e[c], node->d[c+1], &second);
+                if (q > fi->pivot_ratio) {
+                    fi->pivot_ratio = q;
+                    fi->pivot_ratio_row = S->perm[second ? v1 : v0];
+                }
                 fi->lnz += node->nrows - c - 1;
                 ++c;
                 continue;
@@ -648,8 +659,12 @@ static void finish_info(const ldlt_symbolic *S, ldlt_numeric *N, const double *B
             double aii = S->Bdiag[v] >= 0 ? fabs(Bx[S->Bdiag[v]]) : 0.0;
             double r = aii / fabs(dc);
             if (r > fi->max_ratio) { fi->max_ratio = r; fi->max_ratio_row = S->perm[v]; }
+            double q = rmax[v] / fabs(dc);
+            if (q > fi->pivot_ratio) { fi->pivot_ratio = q; fi->pivot_ratio_row = S->perm[v]; }
         }
     }
+    free(rmax);
+    return LDLT_OK;
 }
 
 ldlt_status ldlt_factorize_threshold(const ldlt_symbolic *S, ldlt_numeric *N, double *Bx,
@@ -729,6 +744,6 @@ ldlt_status ldlt_factorize_threshold(const ldlt_symbolic *S, ldlt_numeric *N, do
     /* After a failed subtree phase, every block left is on the heap. */
     for (int32_t s = 0; s < S->nsuper; ++s) { free(contrib[s].A); free(contrib[s].delayed); }
     free(contrib);
-    if (status == LDLT_OK) finish_info(S, N, Bx);
+    if (status == LDLT_OK) status = finish_info(S, N, Bx);
     return status;
 }
