@@ -1,6 +1,6 @@
 # Solving decks larger than memory allows today
 
-Status (2026-11-29, branch `large-deck-memory`): assembly no longer limits the size of a
+Status (2026-11-29): assembly no longer limits the size of a
 deck, the AMG setup holds a third less and is faster, and what limits a deck now is
 measured. An 8M-element deck of linear tetrahedra solves on the 31 GB Linux workstation in
 74 s and 19 GiB. The target, 8M CTETRA10s, does not: it needs a different finest level
@@ -50,7 +50,7 @@ Three things stand out.
 - K itself is 17 GB at 8M. With a second full copy in fp32 for Gauss-Seidel (11 GB of
   values), the fine level alone passes the machine's memory before any coarse level.
 
-## 3. Done on this branch
+## 3. What is done
 
 **Assembly by windows of rows** (`detail::assemble_element_csr`, commit 645fa2c). A model
 whose triplets fit a quarter of physical memory is assembled as before. A larger one is
@@ -201,6 +201,18 @@ So about 30 to 40 iterations, three fine products each: roughly 100 to 120 produ
 solve, whatever the mesh size. The prototype is one deck with one load, on a mesh of
 straight-edged elements with good shapes; the model-class suite has to confirm it.
 
+A first implementation in the solver has since been measured on harder meshes, and the
+proposal is not ready as it stands. Thin walls are not the difficulty: flat plates up to a
+length of 400 thicknesses and a half cylinder of radius 50 thicknesses converge in fewer
+iterations than `cpu-pcg`. Curved element edges on a slender part are. A coil of square
+wire takes 2 to 4 times the iterations of the same mesh with straight edges once an
+element spans 7 to 15 degrees of arc, and stops converging near 30, where `cpu-pcg` is
+indifferent to the curvature. A rotation of the corner grids, interpolated to midside
+grids that lie off their edges' chords, is not a rigid rotation, so the linear level
+cannot represent the motions a slender part moves by. Elements stretched 10 to 1 do not
+converge either. The transfer has to reproduce rigid rotations on curved edges, and the
+smoother has to cope with stretched elements, before any of section 5.5 is built.
+
 ### 5.2 The fine product: benchmark
 
 `tet10_matfree_bench.cpp` forms y = K x for the cube element by element: B'DBu at the same
@@ -235,7 +247,7 @@ deck, and it is an 8M-element deck that already runs:
 | 70 | 2 058 000 | 1 073 727 | 18.4 | 33 | 6.5 |
 | 110 | 7 986 000 | 4 102 887 | 74.3 | 37 | 19.1 |
 
-`cpu-pcg` on this branch, 8 pinned cores. The 8M-element run reads the deck in 16 s,
+`cpu-pcg` with these changes, 8 pinned cores. The 8M-element run reads the deck in 16 s,
 checks it in 7 s, assembles in 6 s (5 windows), sets the AMG up in 31 s and iterates for
 12 s. After assembly and the trim it holds 4.6 GiB (the model and K); the AMG adds
 14.5 GiB at its peak and 7.2 while iterating, of which the fp32 cycle is 5.4.
