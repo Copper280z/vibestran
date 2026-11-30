@@ -312,6 +312,12 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         for (std::ptrdiff_t i = 0; i < out.height; ++i) out.ptr[i + 1] = out.ptr[i] + int(length[std::size_t(i)]);
         out.col = std::make_unique_for_overwrite<int[]>(std::size_t(out.entries));
         out.val = std::make_unique_for_overwrite<double[]>(std::size_t(out.entries));
+        // Plain pointers for the rows to offset: a row with no entry at the end of the
+        // block starts where the arrays end, which is an address that may be formed
+        // and not an element that may be indexed.
+        const int* const out_ptr = out.ptr.get();
+        int* const out_col = out.col.get();
+        double* const out_val = out.val.get();
 #pragma omp parallel
         {
             auto& mark = amg_own_marks(marks, columns);
@@ -320,8 +326,8 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
 #pragma omp for schedule(static)
             for (std::ptrdiff_t i = b0; i < b1; ++i) {
                 const std::ptrdiff_t row = tick;
-                int* col = &out.col[std::size_t(out.ptr[i - b0])];
-                double* val = &out.val[std::size_t(out.ptr[i - b0])];
+                int* col = out_col + out_ptr[i - b0];
+                double* val = out_val + out_ptr[i - b0];
                 int end = 0;
                 for (int jr = r.ptr[i]; jr < r.ptr[i + 1]; ++jr) {
                     const auto k = std::size_t(r.col[jr]);
