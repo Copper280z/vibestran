@@ -162,13 +162,20 @@ def check(f06, n, tau, linear=False):
 
     Returns the worst error as a fraction of |gamma|, and the number of grids read. The
     magnitude, because a negative tau makes gamma negative and every error divided by it
-    would then pass as "not above zero"."""
+    would then pass as "not above zero".
+
+    Exits with a message unless the table is one row of finite translations for each
+    grid of the cube. A NaN compares as neither more nor less than the worst error so
+    far and would leave it standing, and rows are only the cube's if their grid IDs
+    are: a count alone is met by any grid repeated often enough."""
     step = 1 if linear else 2
     side = step * n + 1
+    grids = side ** 3
     gamma = tau / (E / (2 * (1 + NU)))
     if not math.isfinite(gamma) or gamma == 0:
         raise ValueError(f"tau = {tau} gives no shear strain to measure an error against")
-    worst, count = 0.0, 0
+    worst = 0.0
+    seen = bytearray(grids)
     # GRID, COORD SYS, T1 T2 T3 R1 R2 R3
     row = re.compile(r"^\s*(\d+)\s+\d+\s+(\S+)\s+(\S+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s*$")
     in_disp = False
@@ -182,13 +189,25 @@ def check(f06, n, tau, linear=False):
         if not m:
             continue
         g = int(m.group(1)) - 1
+        if not 0 <= g < grids:
+            sys.exit(f"{f06}: grid {g + 1} is not one of the cube's {grids}")
+        if seen[g]:
+            sys.exit(f"{f06}: grid {g + 1} has more than one displacement row")
+        seen[g] = 1
+        try:
+            got = [float(m.group(c)) for c in (2, 3, 4)]
+        except ValueError:
+            got = [math.nan]
+        if not all(math.isfinite(v) for v in got):
+            sys.exit(f"{f06}: grid {g + 1} has a translation that is not a finite number: "
+                     f"{m.group(2)} {m.group(3)} {m.group(4)}")
         j = (g // side) % side
         exact = (gamma * j / (step * n), 0.0, 0.0)
-        got = [float(m.group(c)) for c in (2, 3, 4)]
         worst = max(worst, max(abs(a - b) for a, b in zip(got, exact)) / abs(gamma))
-        count += 1
-    if count != side ** 3:
-        sys.exit(f"{f06}: read {count} displacement rows, expected {side ** 3}")
+    count = sum(seen)
+    if count != grids:
+        sys.exit(f"{f06}: displacement rows for {count} of the cube's {grids} grids; "
+                 f"grid {seen.index(0) + 1} is the first without one")
     return worst, count
 
 
