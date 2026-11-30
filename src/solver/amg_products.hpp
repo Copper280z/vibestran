@@ -10,6 +10,7 @@
 #include <amgcl/backend/builtin.hpp>
 #include <amgcl/detail/sort_row.hpp>
 #include "core/exceptions.hpp"
+#include "core/release_storage.hpp"
 #include "unset_vector.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -28,7 +29,8 @@ using AmgHostCsr = amgcl::backend::builtin<double, int, int>::matrix;
 // One per thread: for each column, the tick at which a row of a product last wrote
 // it. A row takes the ticks from its first on, one per entry, so a column written
 // before the row began has a lower tick than the row's first, and one written by the
-// row is its entry at the difference. Ticks only grow, through every pass of a call.
+// row is its entry at the difference. Ticks only grow, through every pass of a call
+// the thread takes part in.
 struct AmgProductMarks {
     std::vector<std::ptrdiff_t> at;
     std::ptrdiff_t tick{0};
@@ -47,12 +49,19 @@ inline std::vector<AmgProductMarks> amg_product_marks() {
 #endif
 }
 
-inline AmgProductMarks& amg_own_marks(std::vector<AmgProductMarks>& marks) {
+// The calling thread's marks for products of `columns` columns, made ready the first
+// time the thread asks. A product is several parallel regions, and OpenMP may give a
+// later one a larger team than an earlier one had, so a thread cannot rely on having
+// been in the region before: each region asks, and a thread that is new starts with no
+// column written.
+inline AmgProductMarks& amg_own_marks(std::vector<AmgProductMarks>& marks, std::size_t columns) {
 #ifdef _OPENMP
-    return marks[std::size_t(omp_get_thread_num())];
+    AmgProductMarks& own = marks[std::size_t(omp_get_thread_num())];
 #else
-    return marks.front();
+    AmgProductMarks& own = marks.front();
 #endif
+    if (own.at.size() != columns) own.resize(columns);
+    return own;
 }
 
 inline int amg_nonzero_count(std::size_t nonzeros, const char* what) {
@@ -74,8 +83,7 @@ inline std::shared_ptr<AmgHostCsr> amg_smoothed_product(const AmgHostCsr& a, con
     std::vector<std::size_t> length(a.nrows);
 #pragma omp parallel
     {
-        auto& mark = amg_own_marks(marks);
-        mark.resize(t.ncols);
+        auto& mark = amg_own_marks(marks, t.ncols);
         std::ptrdiff_t* at = mark.at.data();
         std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
@@ -98,7 +106,7 @@ inline std::shared_ptr<AmgHostCsr> amg_smoothed_product(const AmgHostCsr& a, con
     p->set_nonzeros(std::size_t(total));
 #pragma omp parallel
     {
-        auto& mark = amg_own_marks(marks);
+        auto& mark = amg_own_marks(marks, t.ncols);
         std::ptrdiff_t* at = mark.at.data();
         std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
@@ -170,7 +178,7 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         for (std::ptrdiff_t k = 0; k < n; ++k)
             if (first[std::size_t(k)] >= 0) born[std::size_t(next[std::size_t(first[std::size_t(k)])]++)] = int(k);
     }
-    first = {};
+    release_storage(first);
 
     // Rows of A P formed together, in the order of `born`. One that is done hands its
     // memory to the next.
@@ -191,8 +199,6 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
     std::vector<Rows> blocks;
     std::vector<int> chunk_of(a.nrows, -1), slot_of(a.nrows, -1);
     auto marks = amg_product_marks();
-#pragma omp parallel
-    amg_own_marks(marks).resize(columns);
 
     for (std::ptrdiff_t b0 = 0; b0 < nc;) {
         std::ptrdiff_t b1 = b0;
@@ -209,7 +215,7 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         chunk->ptr.assign(std::size_t(count) + 1, 0);
 #pragma omp parallel
         {
-            auto& mark = amg_own_marks(marks);
+            auto& mark = amg_own_marks(marks, columns);
             std::ptrdiff_t* at = mark.at.data();
             std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
@@ -241,7 +247,7 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         }
 #pragma omp parallel
         {
-            auto& mark = amg_own_marks(marks);
+            auto& mark = amg_own_marks(marks, columns);
             std::ptrdiff_t* at = mark.at.data();
             std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
@@ -280,7 +286,7 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         std::vector<std::size_t> length(std::size_t(out.height), 0);
 #pragma omp parallel
         {
-            auto& mark = amg_own_marks(marks);
+            auto& mark = amg_own_marks(marks, columns);
             std::ptrdiff_t* at = mark.at.data();
             std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
@@ -308,14 +314,14 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         out.val = std::make_unique_for_overwrite<double[]>(std::size_t(out.entries));
 #pragma omp parallel
         {
-            auto& mark = amg_own_marks(marks);
+            auto& mark = amg_own_marks(marks, columns);
             std::ptrdiff_t* at = mark.at.data();
             std::ptrdiff_t tick = mark.tick;
 #pragma omp for schedule(static)
             for (std::ptrdiff_t i = b0; i < b1; ++i) {
                 const std::ptrdiff_t row = tick;
-                int* col = out.col.get() + out.ptr[i - b0];
-                double* val = out.val.get() + out.ptr[i - b0];
+                int* col = &out.col[std::size_t(out.ptr[i - b0])];
+                double* val = &out.val[std::size_t(out.ptr[i - b0])];
                 int end = 0;
                 for (int jr = r.ptr[i]; jr < r.ptr[i + 1]; ++jr) {
                     const auto k = std::size_t(r.col[jr]);
@@ -362,8 +368,8 @@ inline std::shared_ptr<AmgHostCsr> amg_galerkin(const AmgHostCsr& a, const AmgHo
         c->val = all.val.release();
         return c;
     }
-    std::size_t nonzeros = 0;
-    for (const auto& block : blocks) nonzeros += std::size_t(block.entries);
+    const std::size_t nonzeros = std::accumulate(blocks.begin(), blocks.end(), std::size_t(0),
+        [](std::size_t sum, const Rows& block) { return sum + std::size_t(block.entries); });
     c->set_size(r.nrows, columns);
     c->set_nonzeros(std::size_t(amg_nonzero_count(nonzeros, "a coarse operator")));
     c->ptr[0] = 0;
