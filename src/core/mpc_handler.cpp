@@ -567,15 +567,9 @@ void MpcHandler::reduced_equations(std::span<const EqIndex> gdofs_full,
                                     std::vector<EqIndex>& reduced) const {
     // The same two cases as apply_to_stiffness, which this must agree with.
     reduced.clear();
-    bool any_dep = false;
-    if (has_constraints()) {
-        for (const EqIndex full : gdofs_full) {
-            if (full != CONSTRAINED_DOF && dep_to_elim_.count(full)) {
-                any_dep = true;
-                break;
-            }
-        }
-    }
+    const bool any_dep = has_constraints() && std::ranges::any_of(gdofs_full, [this](const EqIndex full) {
+        return full != CONSTRAINED_DOF && dep_to_elim_.count(full) != 0;
+    });
     if (!any_dep) {
         for (const EqIndex full : gdofs_full) {
             if (full == CONSTRAINED_DOF || full < 0 ||
