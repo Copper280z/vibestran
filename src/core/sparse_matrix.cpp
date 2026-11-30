@@ -157,9 +157,12 @@ SparseMatrixBuilder::RowBlock SparseMatrixBuilder::build_rows(int first_row, int
     for (size_t p = group_parts[g]; p < group_parts[g + 1]; ++p) {
       for (const Triplet &t : merged_[p])
         staged[cursor[g][local(t)]++] = t;
-      merged_[p] = {};
+      // Given back now, not when the builder goes: a part's triplets are in the
+      // staged copy from here on, and on a mesh numbered with any locality the pages
+      // of that copy a group has written are about as many as the parts it has freed.
+      release_storage(merged_[p]);
     }
-    cursor[g] = {};
+    release_storage(cursor[g]);
   });
   merged_.clear();
 
