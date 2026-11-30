@@ -227,6 +227,7 @@ endif
 
 # ── CUDA sparse solver backend (optional) ────────────────────────────────────
 # Requires: CUDA toolkit >= 11.0 with cuDSS >= 0.8 (0.8 renamed the reordering and hybrid-memory config names).
+# An older cuDSS is refused at configure time, below, where it would otherwise fail to compile.
 # The CUDA compiler (nvcc) is registered via add_languages(); when it is absent
 # the entire block is skipped and the build proceeds without CUDA support.
 have_cuda_compiler = add_languages('cuda', required: false, native: false)
@@ -314,7 +315,23 @@ if have_cuda_compiler
   _cublas_lib   = cxx.find_library('cublas',   required: false)
   _cusparse_lib = cxx.find_library('cusparse', required: false)
 
-  if _cudart_lib.found() and _cudss_lib.found()
+  # The backends are written to the cuDSS 0.8 API: its types and constructor signatures
+  # do not compile against 0.7 or older. cudss.h has carried CUDSS_VERSION
+  # (major * 10000 + minor * 100 + patch) since before then. Asked of nvcc, which
+  # compiles the backends: cudss.h includes cuda_runtime.h, and the host C++ compiler
+  # is not told where the toolkit's headers are.
+  _cudss_is_new_enough = _cudss_lib.found() and meson.get_compiler('cuda').compiles('''
+    #include <cudss.h>
+    #if !defined(CUDSS_VERSION) || CUDSS_VERSION < 800
+    #error "cuDSS is older than 0.8"
+    #endif
+    int main() { return 0; }
+    ''',
+    include_directories : _cudss_inc,
+    name : 'cudss.h is cuDSS 0.8 or newer',
+  )
+
+  if _cudart_lib.found() and _cudss_lib.found() and _cudss_is_new_enough
     cuda_dep = declare_dependency(
       dependencies:        [_cudart_lib, _cudss_lib],
       include_directories: _cudss_inc,
@@ -351,6 +368,9 @@ if have_cuda_compiler
       message('CUDA PCG solver backend: disabled (cublas or cusparse not found)')
       message('CUDA eigensolver backend: disabled (cublas or cusparse not found)')
     endif
+  elif _cudart_lib.found() and _cudss_lib.found()
+    warning('CUDA backends: disabled. cuDSS was found, but cudss.h is missing or older than 0.8, ' +
+            'the API the backends are written to. Install cuDSS 0.8 or newer to build them.')
   else
     message('CUDA sparse solver backend: disabled (cudart/cudss not found)')
   endif
