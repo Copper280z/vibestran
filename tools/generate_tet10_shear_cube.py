@@ -158,10 +158,16 @@ def write_deck(path, n, tau, output, stress, linear=False):
 
 
 def check(f06, n, tau, linear=False):
-    """Compare an F06's displacements with u = (gamma y, 0, 0); returns the worst relative error."""
+    """Compare an F06's displacements with u = (gamma y, 0, 0).
+
+    Returns the worst error as a fraction of |gamma|, and the number of grids read. The
+    magnitude, because a negative tau makes gamma negative and every error divided by it
+    would then pass as "not above zero"."""
     step = 1 if linear else 2
     side = step * n + 1
     gamma = tau / (E / (2 * (1 + NU)))
+    if not math.isfinite(gamma) or gamma == 0:
+        raise ValueError(f"tau = {tau} gives no shear strain to measure an error against")
     worst, count = 0.0, 0
     # GRID, COORD SYS, T1 T2 T3 R1 R2 R3
     row = re.compile(r"^\s*(\d+)\s+\d+\s+(\S+)\s+(\S+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s*$")
@@ -179,7 +185,7 @@ def check(f06, n, tau, linear=False):
         j = (g // side) % side
         exact = (gamma * j / (step * n), 0.0, 0.0)
         got = [float(m.group(c)) for c in (2, 3, 4)]
-        worst = max(worst, max(abs(a - b) for a, b in zip(got, exact)) / gamma)
+        worst = max(worst, max(abs(a - b) for a, b in zip(got, exact)) / abs(gamma))
         count += 1
     if count != side ** 3:
         sys.exit(f"{f06}: read {count} displacement rows, expected {side ** 3}")
@@ -199,10 +205,14 @@ def main():
     parser.add_argument("--linear", action="store_true", help="four-node tetrahedra on the corner grids")
     parser.add_argument("--check", action="store_true", help="check an F06 against the exact answer")
     args = parser.parse_args()
+    if not math.isfinite(args.tau):
+        parser.error(f"--tau must be finite, not {args.tau}")
+    if args.check and args.tau == 0:
+        parser.error("--check needs a nonzero --tau: with none there is no shear strain to measure an error against")
     n = args.cells if args.cells else max(1, round((args.elements / 6) ** (1 / 3)))
     if args.check:
         worst, count = check(args.path, n, args.tau, args.linear)
-        print(f"{count} grids, max |u - u_exact| / gamma = {worst:.3e}")
+        print(f"{count} grids, max |u - u_exact| / |gamma| = {worst:.3e}")
         sys.exit(0 if worst < 1e-6 else 1)
     elements, grids, loaded = write_deck(args.path, n, args.tau, args.output, args.stress, args.linear)
     print(f"N={n}: {elements} {'CTETRA4' if args.linear else 'CTETRA10'}, {grids} grids, {3 * grids - 6} equations, "
