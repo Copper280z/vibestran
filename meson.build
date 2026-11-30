@@ -762,6 +762,14 @@ if run_command(python, '-c', 'import numpy', check: false).returncode() == 0
   )
 endif
 
+# The shear-cube generator's --check rejects wrong answers, and small cubes solve to
+# the exact one.
+test('tet10_shear_cube', python,
+  args    : [files('tools/test_generate_tet10_shear_cube.py'), vibestran_exe],
+  timeout : 60,
+  suite   : 'e2e',
+)
+
 # Integration tests
 integration_test_sources = files(
   'tests/integration/test_integration.cpp',
