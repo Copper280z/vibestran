@@ -1,6 +1,7 @@
 // src/core/sparse_matrix.cpp
 #include "core/sparse_matrix.hpp"
 #include "core/dof_map.hpp"
+#include "core/release_storage.hpp"
 #include <algorithm>
 #include <format>
 #include <iterator>
@@ -203,9 +204,8 @@ SparseMatrixBuilder::RowBlock SparseMatrixBuilder::build_rows(int first_row, int
 }
 
 SparseMatrixBuilder::CsrData SparseMatrixBuilder::join_rows(int size, std::vector<RowBlock> &&blocks) {
-  size_t nnz = 0;
-  for (const RowBlock &block : blocks)
-    nnz += block.col_ind.size();
+  const size_t nnz = std::accumulate(blocks.begin(), blocks.end(), size_t(0),
+                                     [](size_t sum, const RowBlock &block) { return sum + block.col_ind.size(); });
   if (nnz > static_cast<size_t>(std::numeric_limits<int>::max()))
     throw std::length_error(std::format("SparseMatrixBuilder: a matrix of {} rows has {} nonzeros, more than CSR's int indices can hold",
                                         size, nnz));
@@ -228,10 +228,10 @@ SparseMatrixBuilder::CsrData SparseMatrixBuilder::join_rows(int size, std::vecto
     for (int row = 0; row < rows; ++row)
       csr.row_ptr[static_cast<size_t>(next_row + row) + 1] = offset + block.row_ptr[static_cast<size_t>(row) + 1];
     csr.col_ind.insert(csr.col_ind.end(), block.col_ind.begin(), block.col_ind.end());
-    block.col_ind = {};
+    release_storage(block.col_ind);
     csr.values.insert(csr.values.end(), block.values.begin(), block.values.end());
-    block.values = {};
-    block.row_ptr = {};
+    release_storage(block.values);
+    release_storage(block.row_ptr);
     has_upper = has_upper || block.has_upper;
     next_row += rows;
   }
