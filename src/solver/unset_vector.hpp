@@ -15,8 +15,10 @@ namespace vibestran::detail {
 template<class T> struct UnsetAllocator : std::allocator<T> {
     template<class U> struct rebind { using other = UnsetAllocator<U>; };
     UnsetAllocator() = default;
+    // cppcheck-suppress noExplicitConstructor -- an allocator converts from one for another type implicitly, as std::allocator does
     template<class U> explicit(false) UnsetAllocator(const UnsetAllocator<U>&) noexcept {}
 
+    // cppcheck-suppress unusedFunction -- called by std::vector, through std::allocator_traits
     template<class U> void construct(U* at) noexcept(noexcept(::new (static_cast<void*>(at)) U)) {
         ::new (static_cast<void*>(at)) U;
     }
