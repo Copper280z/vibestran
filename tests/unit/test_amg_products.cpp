@@ -39,8 +39,10 @@ public:
     Threads(const Threads&) = delete;
     Threads& operator=(const Threads&) = delete;
 
+#ifdef _OPENMP
 private:
-    int before_{1};
+    int before_;
+#endif
 };
 
 // A copy of A holding I - M A, times T.
@@ -112,6 +114,42 @@ SparseMatrixBuilder::CsrData shuffled(const SparseMatrixBuilder::CsrData& k, uns
 }
 
 } // namespace
+
+#ifdef _OPENMP
+// A product is several parallel regions, and OpenMP chooses each region's team: a later
+// one may have threads the first did not. Such a thread found the marks array it indexes
+// empty, because only the first region sized them. Each region now asks for its
+// thread's marks: one that is new gets them ready, and one that was there keeps what
+// it wrote, which the rows it does next are told apart by.
+TEST(AmgProducts, AThreadThatJoinsALaterRegionFindsItsMarksReady) {
+    const Threads threads(4);
+    const std::size_t columns = 1000;
+    auto marks = detail::amg_product_marks();
+    ASSERT_GE(marks.size(), 4u);
+#pragma omp parallel num_threads(1)
+    {
+        auto& own = detail::amg_own_marks(marks, columns);
+        own.at[7] = 5;
+        own.tick = 9;
+    }
+    int team = 0;
+    std::vector<int> sized(4, 0), untouched(4, 0);
+#pragma omp parallel num_threads(4)
+    {
+        const auto thread = std::size_t(omp_get_thread_num());
+#pragma omp single
+        team = omp_get_num_threads();
+        const auto& own = detail::amg_own_marks(marks, columns);
+        sized[thread] = own.at.size() == columns;
+        untouched[thread] = own.tick == 0 && std::ranges::all_of(own.at, [](std::ptrdiff_t at) { return at == -1; });
+    }
+    if (team != 4) GTEST_SKIP() << "OpenMP gave the second region " << team << " threads, not 4";
+    for (std::size_t thread = 0; thread < 4; ++thread) EXPECT_TRUE(sized[thread]) << "thread " << thread;
+    EXPECT_EQ(marks[0].at[7], 5);
+    EXPECT_EQ(marks[0].tick, 9);
+    for (std::size_t thread = 1; thread < 4; ++thread) EXPECT_TRUE(untouched[thread]) << "thread " << thread;
+}
+#endif
 
 TEST(AmgProducts, SmoothedProlongationIsTheProductWithACopyOfTheSmootherBitForBit) {
     const Threads threads(4);
