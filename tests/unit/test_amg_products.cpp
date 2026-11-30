@@ -13,6 +13,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <tuple>
 #include <vector>
 #ifdef _OPENMP
 #include <omp.h>
@@ -67,6 +68,9 @@ std::shared_ptr<AmgHostCsr> galerkin_by_two_products(const AmgHostCsr& a, const 
     return c;
 }
 
+// A block size no matrix here reaches, so the whole product is one block.
+constexpr std::size_t kAllAtOnce = std::size_t(1) << 30;
+
 void expect_same_bits(const AmgHostCsr& got, const AmgHostCsr& expected) {
     ASSERT_EQ(got.nrows, expected.nrows);
     ASSERT_EQ(got.ncols, expected.ncols);
@@ -96,6 +100,20 @@ void expect_galerkin_products_match(const detail::AmgHierarchy& h, const Threads
         threads.set(4);
         expect_same_bits(*on_one_thread, *expected);
     }
+}
+
+// A matrix of the AMG's own kind from (row, column, value) entries given in row order.
+AmgHostCsr host_csr(std::size_t rows, std::size_t cols, const std::vector<std::tuple<int, int, double>>& entries) {
+    AmgHostCsr m;
+    m.set_size(rows, cols, true);
+    for (const auto& entry : entries) ++m.ptr[std::get<0>(entry) + 1];
+    for (std::size_t i = 0; i < rows; ++i) m.ptr[i + 1] += m.ptr[i];
+    m.set_nonzeros(entries.size());
+    for (std::size_t e = 0; e < entries.size(); ++e) {
+        m.col[e] = std::get<1>(entries[e]);
+        m.val[e] = std::get<2>(entries[e]);
+    }
+    return m;
 }
 
 // The equations renumbered at random, which leaves no order in which coarse rows near
@@ -179,6 +197,39 @@ TEST(AmgProducts, GalerkinOperatorInBlocksIsTheTwoProductsBitForBitOnStructures)
         const detail::ScaledAmgMatrix scaled(r.k);
         expect_galerkin_products_match(detail::AmgHierarchy(scaled.matrix, r.modes.get(), scaled.scale), threads);
     }
+}
+
+// A coarse row that R leaves empty, or that reads only rows of A P with nothing in them,
+// is an empty row of the result. One at the end of a block starts where the block's
+// arrays end, and when a whole block is empty the arrays have no element at all: the
+// rows must be placed without indexing an element that is not there. Here a fine
+// operator of five equations whose last is on its own, coarsened to four with rows 1
+// and 3 empty, then with every row empty, at one coarse row to a block and all at once,
+// on four threads and on one.
+TEST(AmgProducts, GalerkinOperatorKeepsEmptyRowsWhereverTheyFall) {
+    const Threads threads(4);
+    const auto a = host_csr(5, 5, {{0, 0, 2.0}, {0, 1, -1.0}, {1, 0, -1.0}, {1, 1, 2.0}, {1, 2, -1.0}, {2, 1, -1.0},
+                                   {2, 2, 2.0}, {2, 3, -0.5}, {3, 2, -0.5}, {3, 3, 2.0}, {4, 4, 1.0}});
+    const auto p = host_csr(5, 4, {{0, 0, 1.0}, {1, 0, 0.5}, {1, 2, 0.5}, {2, 2, 1.0}, {3, 2, 0.25}});
+    const auto some = host_csr(4, 5, {{0, 0, 1.0}, {0, 1, 0.5}, {2, 1, 0.5}, {2, 2, 1.0}, {2, 3, 0.25}});
+    // Reads only fine row 4, whose row of A P is empty because P has nothing in row 4.
+    const auto none = host_csr(4, 5, {{0, 4, 1.0}, {2, 4, 3.0}});
+    for (const AmgHostCsr* r : {&some, &none}) {
+        const auto expected = galerkin_by_two_products(a, p, *r);
+        ASSERT_EQ(expected->nrows, 4u);
+        ASSERT_EQ(expected->ptr[1], expected->ptr[2]);
+        ASSERT_EQ(expected->ptr[3], expected->ptr[4]);
+        for (const std::size_t block : {std::size_t(1), kAllAtOnce}) {
+            SCOPED_TRACE(std::format("{} nonzeros expected, blocks of {}", expected->nnz, block));
+            expect_same_bits(*detail::amg_galerkin(a, p, *r, block), *expected);
+            threads.set(1);
+            const auto on_one_thread = detail::amg_galerkin(a, p, *r, block);
+            threads.set(4);
+            expect_same_bits(*on_one_thread, *expected);
+        }
+    }
+    ASSERT_GT(galerkin_by_two_products(a, p, some)->nnz, 0u);
+    ASSERT_EQ(galerkin_by_two_products(a, p, none)->nnz, 0u);
 }
 
 // Scalar aggregation, with edges that span thousands of equations and then with no
