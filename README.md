@@ -127,7 +127,7 @@ Optional backends are detected at configure time.
 | HDF5 | For magnetics | VTKHDF results; without it the magnetic solutions are unavailable |
 | CHOLMOD (SuiteSparse) | No | `cpu-eigen` backend off macOS |
 | TBB | No | Parallel execution |
-| CUDA toolkit ≥ 11, cuDSS ≥ 0.7 | No | CUDA backends |
+| CUDA toolkit ≥ 11, cuDSS ≥ 0.8 | No | CUDA backends; an older cuDSS is reported at configure time and they are left out |
 | Vulkan SDK, `glslc`, `xxd` | No | Vulkan backend |
 
 On Ubuntu 24.04, install cuDSS from NVIDIA's local repo deb:
