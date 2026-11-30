@@ -2,6 +2,7 @@
 
 #include "core/mpc_handler.hpp"
 #include "core/model.hpp"
+#include "core/release_storage.hpp"
 #include "core/sparse_matrix.hpp"
 #include "elements/element_base.hpp"
 #include "elements/element_factory.hpp"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <utility>
 #include <algorithm>
 #include <vector>
@@ -164,14 +166,16 @@ struct AssembledCsr {
 
 /// The matrix assemble_element_matrix() and build_csr() make of the elements, held
 /// to `memory` on the way. A model within memory.one_pass_bytes takes exactly that
-/// path. A larger one is assembled a window of rows at a time: a first pass finds
-/// the rows each element reaches and bounds the triplets of each row, which fixes
-/// the windows; then each window has its own pass over the elements that reach it,
-/// keeping only its rows' triplets. A row's triplets arrive in element order in
-/// both cases, so the two matrices are equal bit for bit. An element's matrix is
-/// formed once for each window that holds one of its rows: little more than once
-/// on a mesh numbered with any locality when a window is far more rows than an
-/// element spans, and at most once for each of its equations.
+/// path, with what its constraints add to its elements counted. A larger one is
+/// assembled a window of rows at a time: a first pass finds the rows each element
+/// reaches and bounds the triplets of each row, which fixes the windows; then each
+/// window has its own pass over the elements that reach it, keeping only its rows'
+/// triplets. A row's triplets arrive in element order in both cases, so the two
+/// matrices are equal bit for bit. An element's matrix is formed once for each window
+/// that holds one of its rows: little more than once on a mesh numbered with any
+/// locality when a window is far more rows than an element spans, and at most once
+/// for each of its equations. An element with no row at all is still formed once, so
+/// that matrix_fn rejects the same elements whichever way the model is assembled.
 template <typename MatrixFn>
 inline AssembledCsr assemble_element_csr(const Model& model,
                                          const MpcHandler& mpc_handler,
@@ -185,7 +189,52 @@ inline AssembledCsr assemble_element_csr(const Model& model,
   const size_t n_elems = model.elements.size();
   AssembledCsr out;
   const auto start = Clock::now();
-  if (triplet_capacity(model, 0, n_elems) <= memory.one_pass_bytes / kBytesPerTriplet) {
+
+  // The lowest and highest row of each element, and for each row at most how many
+  // triplets it gets: with no zero in an element's matrix, its k-th lowest equation
+  // gets k lower-triangle entries, and equal equations get both (i, j) and (j, i).
+  const DofMap& dof_map = mpc_handler.full_dof_map();
+  std::vector<EqIndex> lowest, highest;
+  std::vector<int> row_triplets;
+  const auto find_rows = [&] {
+    lowest.resize(n_elems);
+    highest.resize(n_elems);
+    row_triplets.assign(static_cast<size_t>(size), 0);
+    for_element_chunks(n_elems, [&](size_t, size_t first, size_t last) {
+      std::vector<EqIndex> rows;
+      for (size_t i = first; i < last; ++i) {
+        const auto elem = make_element(model.elements[i], model);
+        mpc_handler.reduced_equations(elem->global_dof_indices(dof_map), rows);
+        std::ranges::sort(rows);
+        lowest[i] = rows.empty() ? 0 : rows.front();
+        highest[i] = rows.empty() ? -1 : rows.back();
+        for (size_t k = 0; k < rows.size(); ++k) {
+          size_t upto = k + 1;
+          while (upto < rows.size() && rows[upto] == rows[k])
+            ++upto;
+          std::atomic_ref<int>(row_triplets[static_cast<size_t>(rows[k])])
+              .fetch_add(static_cast<int>(upto), std::memory_order_relaxed);
+        }
+      }
+    });
+  };
+
+  // One pass when the triplets of the elements' own DOFs fit, which is what its
+  // builders reserve. Constraints can make far more of an element than that: one that
+  // holds a dependent DOF gets a row for every equation the DOF depends on and a full
+  // block between them, so a spring on the reference grid of an RBE3 over a hundred
+  // grids reaches three hundred equations. With constraints the rows are therefore
+  // counted before one pass is chosen, which costs a pass over the elements that
+  // forms no matrix.
+  const size_t one_pass_triplets = memory.one_pass_bytes / kBytesPerTriplet;
+  bool one_pass = triplet_capacity(model, 0, n_elems) <= one_pass_triplets;
+  bool rows_found = false;
+  if (one_pass && mpc_handler.has_constraints()) {
+    find_rows();
+    rows_found = true;
+    one_pass = std::accumulate(row_triplets.begin(), row_triplets.end(), size_t(0)) <= one_pass_triplets;
+  }
+  if (one_pass) {
     SparseMatrixBuilder builder(size);
     assemble_element_matrix(model, mpc_handler, builder, matrix_fn);
     const auto assembled = Clock::now();
@@ -194,30 +243,8 @@ inline AssembledCsr assemble_element_csr(const Model& model,
     out.csr_ms = ms(assembled, Clock::now());
     return out;
   }
-
-  // The lowest and highest row of each element, and for each row at most how many
-  // triplets it gets: with no zero in an element's matrix, its k-th lowest equation
-  // gets k lower-triangle entries, and equal equations get both (i, j) and (j, i).
-  const DofMap& dof_map = mpc_handler.full_dof_map();
-  std::vector<EqIndex> lowest(n_elems), highest(n_elems);
-  std::vector<int> row_triplets(static_cast<size_t>(size), 0);
-  for_element_chunks(n_elems, [&](size_t, size_t first, size_t last) {
-    std::vector<EqIndex> rows;
-    for (size_t i = first; i < last; ++i) {
-      const auto elem = make_element(model.elements[i], model);
-      mpc_handler.reduced_equations(elem->global_dof_indices(dof_map), rows);
-      std::ranges::sort(rows);
-      lowest[i] = rows.empty() ? 0 : rows.front();
-      highest[i] = rows.empty() ? -1 : rows.back();
-      for (size_t k = 0; k < rows.size(); ++k) {
-        size_t upto = k + 1;
-        while (upto < rows.size() && rows[upto] == rows[k])
-          ++upto;
-        std::atomic_ref<int>(row_triplets[static_cast<size_t>(rows[k])])
-            .fetch_add(static_cast<int>(upto), std::memory_order_relaxed);
-      }
-    }
-  });
+  if (!rows_found)
+    find_rows();
 
   const size_t per_window = std::max<size_t>(memory.window_bytes / kBytesPerTriplet, 1);
   std::vector<int> first_row{0};
@@ -231,7 +258,7 @@ inline AssembledCsr assemble_element_csr(const Model& model,
     held += count;
   }
   first_row.push_back(size);
-  row_triplets = {};
+  release_storage(row_triplets);
 
   const size_t n_chunks = element_chunk_count(n_elems);
   std::vector<SparseMatrixBuilder::RowBlock> blocks;
@@ -250,6 +277,15 @@ inline AssembledCsr assemble_element_csr(const Model& model,
       std::vector<EqIndex> rows;
       bool reserved = false;
       for (size_t i = first; i < last; ++i) {
+        if (highest[i] < lowest[i]) {
+          // Every DOF constrained, so no row in any window. One pass forms the matrix
+          // of such an element all the same, and so reports one that has none (an
+          // inverted solid, a missing property): the first window does too, or the
+          // same deck would fail or run according to how much memory there is.
+          if (w == 0)
+            (void)matrix_fn(*make_element(model.elements[i], model));
+          continue;
+        }
         if (highest[i] < lo || lowest[i] >= hi)
           continue;
         // Between its lowest and highest rows an element reaches few: its matrix is

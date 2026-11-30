@@ -1,7 +1,9 @@
 // Stresses and constraint forces are recovered in chunks of elements on as many
 // threads as there are. The results must not know: same order, same bits.
 #include "../unit/structural_system.hpp"
+#include "../../src/solver/assembly_parallel.hpp"
 #include "core/coord_sys.hpp"
+#include "core/exceptions.hpp"
 #include "io/bdf_parser.hpp"
 #include "solver/analysis_support.hpp"
 #include "solver/heat_transfer_steady.hpp"
@@ -174,6 +176,93 @@ TEST(ParallelAssembly, StiffnessAssembledByWindowsOfRowsIsTheSameToTheBit) {
     tbb::task_arena(1).execute([&] { serial = system(few_windows); });
     expect_same(serial, "a few windows on one thread");
 #endif
+}
+
+// The stiffness of a model's first subcase, assembled as LinearStaticSolver assembles
+// it, with how many windows of rows it took.
+detail::AssembledCsr assembled_stiffness(const Model& model, const AssemblyMemory& memory) {
+    const SubCase& sc = model.analysis.subcases.front();
+    const std::vector<Spc> spcs = analysis_spcs(model, sc);
+    DofMap dof_map = build_analysis_dof_map(model, sc, spcs);
+    MpcHandler mpc;
+    build_analysis_mpc_system(model, sc, spcs, dof_map, mpc, /*use_spc_values=*/true);
+    return detail::assemble_element_csr(
+        model, mpc, mpc.num_reduced(), [](const ElementBase& element) { return element.stiffness_matrix(); }, memory);
+}
+
+// 300 grids, each on a spring to ground along x, and grid 1, which an MPC makes move by
+// their mean. With `on_the_mean`, 32 more springs hold grid 1: each has one DOF of its
+// own and, through the MPC, a full 300 x 300 block of the reduced matrix.
+Model averaged_springs(bool on_the_mean) {
+    std::ostringstream deck;
+    deck << "SOL 101\nCEND\nSPC = 1\nLOAD = 2\nBEGIN BULK\nSPC1,1,23456,1,THRU,301\nFORCE,2,1,0,1.,1.,0.,0.\n";
+    for (int g = 1; g <= 301; ++g)
+        deck << std::format("GRID,{},,{}.,0.,0.\n", g, g);
+    for (int g = 2; g <= 301; ++g)
+        deck << std::format("CELAS2,{},1000.,{},1\n", g, g);
+    for (int i = 0; on_the_mean && i < 32; ++i)
+        deck << std::format("CELAS2,{},10.,1,1\n", 1000 + i);
+    deck << "ENDDATA\n";
+    Model model = BdfParser::parse_string(deck.str());
+    Mpc mean;
+    mean.sid = MpcSetId{7};
+    mean.terms.push_back({NodeId{1}, 1, -300.0});
+    for (int g = 2; g <= 301; ++g)
+        mean.terms.push_back({NodeId{g}, 1, 1.0});
+    model.mpcs.push_back(std::move(mean));
+    model.analysis.subcases.front().mpc_set = MpcSetId{7};
+    return model;
+}
+
+// Whether a model is assembled in one pass is decided by its triplets. Counted from the
+// elements' own DOFs, the 332 springs are about a thousand, and one pass under a 1 MiB
+// limit would then hold the 1.4 million (46 MiB with their sorted copy) that the MPC
+// makes of the 32 on grid 1. The limit must see what the constraints add, and only
+// that: the same MPC with no element on its dependent DOF adds nothing.
+TEST(ParallelAssembly, WhatConstraintsAddToAnElementCountsTowardsTheOnePassLimit) {
+    const AssemblyMemory tight{std::size_t(1) << 20, std::size_t(1) << 20};
+
+    const Model spread = averaged_springs(/*on_the_mean=*/true);
+    const auto whole = assembled_stiffness(spread, AssemblyMemory{});
+    ASSERT_EQ(whole.windows, 1u);
+    ASSERT_EQ(whole.csr.n, 300);
+    // Every pair of the 300 equations is coupled through grid 1.
+    ASSERT_EQ(whole.csr.nnz, 300 * 301 / 2);
+    const auto windowed = assembled_stiffness(spread, tight);
+    EXPECT_GT(windowed.windows, 1u) << "1.4M triplets were assembled in one pass under a limit of 32 768";
+    EXPECT_TRUE(windowed.csr.row_ptr == whole.csr.row_ptr);
+    EXPECT_TRUE(windowed.csr.col_ind == whole.csr.col_ind);
+    ASSERT_EQ(windowed.csr.values.size(), whole.csr.values.size());
+    EXPECT_EQ(std::memcmp(windowed.csr.values.data(), whole.csr.values.data(), whole.csr.values.size() * sizeof(double)), 0);
+
+    const auto untouched = assembled_stiffness(averaged_springs(/*on_the_mean=*/false), tight);
+    EXPECT_EQ(untouched.windows, 1u) << "an MPC that no element reaches sent 300 triplets to windows";
+    EXPECT_EQ(untouched.csr.nnz, 300);
+}
+
+// A solid with every grid fixed has no row in K, so assembly by windows had no window to
+// form it in, while one pass forms every element. An inverted one was then a fatal error
+// or not according to the memory limit. Here element 1 is inside out and fully fixed,
+// beside a sound element with a free grid.
+TEST(ParallelAssembly, AnElementWithEveryDofFixedIsRejectedTheSameInOnePassAndByWindows) {
+    const Model model = BdfParser::parse_string(
+        "SOL 101\nCEND\nSPC = 1\nLOAD = 2\nBEGIN BULK\nMAT1,1,2.1+11,,0.3\nPSOLID,1,1\n"
+        "GRID,1,,0.,0.,0.\nGRID,2,,1.,0.,0.\nGRID,3,,0.,1.,0.\nGRID,4,,0.,0.,-1.\n"
+        "GRID,11,,5.,0.,0.\nGRID,12,,6.,0.,0.\nGRID,13,,5.,1.,0.\nGRID,14,,5.,0.,1.\n"
+        "CTETRA,1,1,1,2,3,4\nCTETRA,2,1,11,12,13,14\n"
+        "SPC1,1,123456,1,THRU,4\nSPC1,1,123456,11,12,13\nSPC1,1,456,14\nFORCE,2,14,0,1.,0.,0.,1.\nENDDATA\n");
+    const auto rejection = [&](const AssemblyMemory& memory) -> std::string {
+        try {
+            (void)assembled_stiffness(model, memory);
+        } catch (const SolverError& e) {
+            return e.what();
+        }
+        return "assembled";
+    };
+    const std::string one_pass = rejection(AssemblyMemory{});
+    EXPECT_NE(one_pass.find("CTETRA4 1: non-positive volume"), std::string::npos) << one_pass;
+    // One row to a window: three windows for the three equations of grid 14.
+    EXPECT_EQ(rejection(AssemblyMemory{0, 1}), one_pass);
 }
 
 // Thermal K and Q go to the backend the same, to the bit, whatever the thread count.
