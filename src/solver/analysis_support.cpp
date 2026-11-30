@@ -51,10 +51,15 @@ void report_pivots(const PivotReport &pivots, const FactorRatioCheckPolicy &poli
   }
   if (pivots.max_ratio > policy.maxratio && pivots.max_ratio_row >= 0) {
     const bool past_fatal = pivots.max_ratio > policy.fatal_ratio;
-    report(std::format("the {} has K_ii/D_i = {:.3e} at {} (K_ii {:.3e}, D_i {:.3e}), above "
-                       "{} = {:.1e}{}",
-                       policy.matrix_name, pivots.max_ratio, equation_name(pivots.max_ratio_row),
-                       pivots.max_ratio_diagonal, pivots.max_ratio_pivot,
+    const std::string measure =
+        pivots.max_ratio_2x2
+            ? std::format("a 2x2 pivot whose smaller eigenvalue is {:.3e} times below the "
+                          "largest entry in its rows, at {}",
+                          pivots.max_ratio, equation_name(pivots.max_ratio_row))
+            : std::format("K_ii/D_i = {:.3e} at {} (K_ii {:.3e}, D_i {:.3e})", pivots.max_ratio,
+                          equation_name(pivots.max_ratio_row), pivots.max_ratio_diagonal,
+                          pivots.max_ratio_pivot);
+    report(std::format("the {} has {}, above {} = {:.1e}{}", policy.matrix_name, measure,
                        past_fatal ? "the limit for a singular matrix" : "MAXRATIO",
                        past_fatal ? policy.fatal_ratio : policy.maxratio,
                        past_fatal ? ": it is numerically singular, so the model likely has a "

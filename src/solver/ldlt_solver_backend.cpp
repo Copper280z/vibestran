@@ -225,17 +225,29 @@ private:
     report.negative_pivots = info.n_negative;
     report.held_rows.resize(static_cast<std::size_t>(info.n_zero));
     ldlt_get_held(numeric_.get(), report.held_rows.data());
-    if (info.max_ratio_row >= 0) {
-      std::vector<double> d(static_cast<std::size_t>(n_));
-      ldlt_get_d(numeric_.get(), d.data(), nullptr, nullptr);
-      const auto row = static_cast<std::size_t>(info.max_ratio_row);
-      report.max_ratio_pivot = d[row];
-      // Rows ascend, so a column's diagonal entry, when it has one, comes first.
-      const auto first = static_cast<std::size_t>(Ap_[row]);
-      if (first < static_cast<std::size_t>(Ap_[row + 1]) &&
-          Ai_[first] == info.max_ratio_row)
-        report.max_ratio_diagonal = Ax[first];
+    if (info.max_ratio_row < 0 && !pivoted_)
+      return report;
+    std::vector<double> d(static_cast<std::size_t>(n_));
+    std::vector<int32_t> partner(static_cast<std::size_t>(n_));
+    ldlt_get_d(numeric_.get(), d.data(), nullptr, partner.data());
+    // K_ii/D_i skips 2x2 pivots, so with pivoting a singular 2x2 block would go unseen. The
+    // library's pivot_ratio covers them; for 1x1 pivots it agrees with K_ii/D_i there, on the
+    // scaled matrix, so it is used only where a 2x2 pivot is worse. Without pivoting it can sit
+    // an order above K_ii/D_i, and the limits were measured on K_ii/D_i.
+    if (pivoted_ && info.pivot_ratio > report.max_ratio && info.pivot_ratio_row >= 0 &&
+        partner[static_cast<std::size_t>(info.pivot_ratio_row)] >= 0) {
+      report.max_ratio = info.pivot_ratio;
+      report.max_ratio_row = info.pivot_ratio_row;
+      report.max_ratio_2x2 = true;
     }
+    if (report.max_ratio_row < 0)
+      return report;
+    const auto row = static_cast<std::size_t>(report.max_ratio_row);
+    report.max_ratio_pivot = report.max_ratio_2x2 ? 0.0 : d[row];
+    // Rows ascend, so a column's diagonal entry, when it has one, comes first.
+    const auto first = static_cast<std::size_t>(Ap_[row]);
+    if (first < static_cast<std::size_t>(Ap_[row + 1]) && Ai_[first] == report.max_ratio_row)
+      report.max_ratio_diagonal = Ax[first];
     return report;
   }
 

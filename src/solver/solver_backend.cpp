@@ -361,7 +361,7 @@ private:
       return factor_ratio_status(
           *policy_,
           evaluate_factor_ratio_check(extract_csr_diagonal(K),
-                                      copy_diagonal(llt_.matrixL().diagonal()),
+                                      cholesky_pivots(copy_diagonal(llt_.matrixL().diagonal())),
                                       policy_->maxratio),
           label_, notices_);
 #endif

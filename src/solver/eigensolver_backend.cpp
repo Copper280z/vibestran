@@ -246,7 +246,7 @@ public:
                     *factor_ratio_policy_,
                     evaluate_factor_ratio_check(
                         copy_diagonal(shift_.diagonal()),
-                        copy_diagonal(simplicial_llt_.matrixL().diagonal()),
+                        cholesky_pivots(copy_diagonal(simplicial_llt_.matrixL().diagonal())),
                         factor_ratio_policy_->maxratio),
                     backend_label_, notices_);
             }

@@ -3,10 +3,14 @@
 // solutions, pivots and inertia known in closed form. The library's own tests are in
 // src/solver/ldlt/tests.
 
+#include "core/factor_ratio_check.hpp"
+#include "core/notices.hpp"
+#include "solver/analysis_support.hpp"
 #include "solver/solver_backend.hpp"
 #include <Eigen/Dense>
 #include <gtest/gtest.h>
 #include <cmath>
+#include <format>
 #include <string>
 
 using namespace vibestran;
@@ -195,6 +199,49 @@ TEST(LdltBackend, RatioOfTwoSpringsInSeriesIsTheirStiffnessRatio) {
     ASSERT_TRUE(report->max_ratio_row == 0 || report->max_ratio_row == 1);
     EXPECT_DOUBLE_EQ(report->max_ratio_diagonal, A(report->max_ratio_row, report->max_ratio_row));
     EXPECT_NEAR(std::abs(report->max_ratio_diagonal / report->max_ratio_pivot) / report->max_ratio, 1.0, 1e-12);
+}
+
+TEST(LdltBackend, ASingular2x2PivotIsReportedAlthoughKiiOverDiSkipsIt) {
+    // [0 B; B^T 0] with B = [1 1; 1 1+a]: B's diagonal stays near 1 while it becomes singular.
+    // The zero diagonal sends it to threshold pivoting, where every pivot is 2x2 and K_ii/D_i
+    // has nothing to look at, so before the 2x2 measure the report said 0 at a = 1e-14.
+    const auto block = [](double a) {
+        Eigen::MatrixXd A = Eigen::MatrixXd::Zero(4, 4);
+        A(2, 0) = A(0, 2) = 1.0;
+        A(3, 0) = A(0, 3) = 1.0;
+        A(2, 1) = A(1, 2) = 1.0;
+        A(3, 1) = A(1, 3) = 1.0 + a;
+        return A;
+    };
+    FactorRatioCheckPolicy policy;
+    policy.matrix_name = "stiffness matrix";
+    const auto name = [](int row) { return std::format("row {}", row); };
+
+    LdltSolverBackend backend;
+    auto singular = take(backend.factor(to_csr(block(1e-14))));
+    ASSERT_TRUE(singular);
+    EXPECT_EQ(singular->method(), "ldlt-threshold");
+    const auto report = singular->pivot_report();
+    ASSERT_TRUE(report.has_value());
+    EXPECT_TRUE(report->max_ratio_2x2);
+    EXPECT_GT(report->max_ratio, 1e13);
+    EXPECT_GE(report->max_ratio_row, 0);
+    Notices notices;
+    report_pivots(*report, policy, name, notices);
+    const auto fatals = notices.take_fatals();
+    ASSERT_EQ(fatals.size(), 1u);
+    EXPECT_NE(fatals[0].find("2x2 pivot"), std::string::npos) << fatals[0];
+    EXPECT_NE(fatals[0].find("numerically singular"), std::string::npos) << fatals[0];
+
+    // Well away from singular the same pivots raise nothing.
+    LdltSolverBackend healthy_backend;
+    auto healthy = take(healthy_backend.factor(to_csr(block(0.5))));
+    ASSERT_TRUE(healthy);
+    EXPECT_LT(healthy->pivot_report()->max_ratio, 10.0);
+    Notices quiet;
+    report_pivots(*healthy->pivot_report(), policy, name, quiet);
+    EXPECT_TRUE(quiet.take_fatals().empty());
+    EXPECT_TRUE(quiet.take().empty());
 }
 
 TEST(LdltBackend, AnIndefiniteMatrixIsRefactoredWithPivotingAndItsInertiaIsExact) {

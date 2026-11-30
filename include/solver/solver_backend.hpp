@@ -88,10 +88,13 @@ struct FactorStats {
 
 /// What a direct factorization found about K's pivots, by row of K.
 struct PivotReport {
-    double max_ratio{0.0};          ///< Largest |K_ii / D_i|.
+    double max_ratio{0.0};          ///< Largest |K_ii / D_i|, or the 2x2 measure below.
     int max_ratio_row{-1};          ///< Where; -1 when there is none.
     double max_ratio_diagonal{0.0}; ///< K_ii there.
-    double max_ratio_pivot{0.0};    ///< D_i there.
+    double max_ratio_pivot{0.0};    ///< D_i there; 0 for a 2x2 pivot.
+    /// max_ratio is at a 2x2 pivot, which K_ii/D_i can't see: it is the largest entry in the
+    /// block's rows over the block's smaller eigenvalue, on the scaled matrix.
+    bool max_ratio_2x2{false};
     int negative_pivots{0};
     std::vector<int> held_rows;     ///< Exactly zero pivots, whose unknowns were held at zero.
 };

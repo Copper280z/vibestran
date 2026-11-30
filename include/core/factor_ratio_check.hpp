@@ -2,11 +2,13 @@
 
 #include "core/model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace vibestran {
 
@@ -61,6 +63,15 @@ build_factor_ratio_check_policy(const Model &model, std::string context,
 
   policy.fatal = (bailout == 0 && !lenient);
   return policy;
+}
+
+/// D of K = L D L^T from the diagonal of a Cholesky factor K = L L^T: D_i = L_ii^2. The ratio
+/// check compares K_ii with D_i, so an LLT factor's diagonal must go through this first.
+inline std::vector<double> cholesky_pivots(std::span<const double> cholesky_diag) {
+  std::vector<double> d(cholesky_diag.size());
+  std::transform(cholesky_diag.begin(), cholesky_diag.end(), d.begin(),
+                 [](double l) { return l * l; });
+  return d;
 }
 
 inline FactorRatioCheckResult
