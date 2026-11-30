@@ -1,11 +1,11 @@
 # Solving decks larger than memory allows today
 
 Status (2026-11-29, branch `large-deck-memory`): assembly no longer limits the size of a
-deck, and what limits it now is measured. An 8M-element deck of linear tetrahedra solves
-on the 31 GB Linux workstation in 82 s. The target, 8M CTETRA10s, does not: it needs the
-AMG setup to hold less (section 4) and a different finest level (section 5, with a
-prototype's numbers). Nothing here changes results or timings of decks that fit in memory
-today.
+deck, the AMG setup holds a third less and is faster, and what limits a deck now is
+measured. An 8M-element deck of linear tetrahedra solves on the 31 GB Linux workstation in
+74 s and 19 GiB. The target, 8M CTETRA10s, does not: it needs a different finest level
+(section 5, with a prototype's numbers). Decks that fit in memory today give the same
+results to the bit and run 7 to 9% faster with `cpu-pcg`.
 
 ## 1. The target
 
@@ -85,41 +85,73 @@ joins the windows.
 The run peak barely moves because the solve is the peak at every size. That is what the
 rest of this document is about.
 
-An 8M-element deck now runs on this machine: the same cube in four-node tetrahedra
-(`--linear --cells 110`, 4.1M equations) takes 81.6 s and 23.6 GiB, assembled in 5
-windows. On `main` its triplets and their sorted copy would be 18.6 GiB beside the 8.5 GiB
-resident after reading the deck, before the solve's 19; that was not run, so as not to
-push the workstation into swap.
+**An AMG setup that holds less.** Three changes to how `cpu-pcg` builds and keeps its
+hierarchy, none of which changes a value in it (`tests/unit/test_amg_products.cpp` compares
+every product with the old code's, bit for bit, and the OP2 files below are identical).
+
+- The Galerkin operator R (A P) is formed without all of A P (`amg_galerkin`). A row of
+  A P is read by the coarse rows from the first to the last that R couples to it, so rows
+  are formed in blocks as coarse rows first need them and freed after the last that does.
+  On a mesh numbered with any locality only a few blocks are alive at once; with none,
+  all are, as before, and nothing is computed twice either way.
+- P = (I - M A) T is formed from A directly (`amg_smoothed_product`), not from a copy of A
+  holding I - M A.
+- A solve that is not kept for refactoring (`CpuPCGSolverBackend::solve`, which every
+  SOL 101 subcase uses) releases each fp64 level as soon as the fp32 cycle has read it,
+  and the equilibrated matrix's column indices, which conjugate gradients read through
+  shared lists. `factor()` keeps everything, as it must to refactor.
+
+Both products now also give the same values at any thread count. AMGCL switches to a
+product that sums in another order above 16 threads.
+
+The setup got faster as well, because the large arrays of the products and of the cycle
+are no longer zeroed on one thread before the threads fill them (`UnsetVector`).
+
+`cpu-pcg`, 8 pinned cores, before and after these three changes (both with assembly by
+windows); medians of three alternating runs, OP2 files identical:
+
+| Deck | Seconds | AMG setup s | Solve-phase peak GiB | While iterating GiB |
+|---|---:|---:|---:|---:|
+| 48k CTETRA10 | 3.15 to 2.88 | 1.67 to 1.43 | | |
+| 384k CTETRA10 | 28.9 to 26.4 | 15.9 to 13.5 | 8.6 to 6.1 | 8.1 to 4.4 |
+| 2.06M CTETRA4 | 19.8 to 18.4 | 8.6 to 7.3 | 6.2 to 5.0 | 5.6 to 3.1 |
+| 7.99M CTETRA4 | 81.6 to 74.3 | 37 to 31 | 23.6 to 19.1 | 21.7 to 11.8 |
+
+At 384k CTETRA10s and 2M CTETRA4s the run's peak is now the one-pass assembly (6.2 and
+6.5 GiB), which gives way to windows when memory is short.
+
+**An 8M-element deck runs on this machine**: the same cube in four-node tetrahedra
+(`--linear --cells 110`, 4.1M equations), in 74.3 s and 19.1 GiB, assembled in 5 windows.
+On `main` its triplets and their sorted copy would be 18.6 GiB beside the 8.5 GiB resident
+after reading the deck, before the solve's 19; that was not run, so as not to push the
+workstation into swap.
 
 Also on the branch: the CUDA backends ported to cuDSS 0.8 (the workstation was upgraded
 on 2026-11-20 and they no longer compiled), and the generator.
 
 ## 4. What the present method can still give up
 
-These keep the algorithm and its results, so they need no convergence study. Estimates at
-384k elements, from the table above.
+These keep the algorithm and its results too. Where the memory of the 8M-element CTETRA4
+solve is now, above the 4.6 GiB of the model and K:
 
-| Change | Saves GiB | Of |
+| When | GiB | Held |
 |---|---:|---|
-| Free the fp64 transfers and coarse levels once the fp32 cycle exists, in a solve that will not refactor | 2.8 | steady state |
-| Drop the equilibrated matrix's column indices once the cycle has its own lists | 0.5 | steady state |
-| Form the Galerkin product a block of coarse rows at a time, without all of A P | about 2.0 | setup peak |
-| Smooth P without first copying A into I - M A | 1.5 | setup |
-| Convert each level to fp32 as it is finished, not all at the end | about 1 | setup peak |
-| Find refinement's rows of K by column without an 8-byte index per entry | 0.25 to 0.5 | refinement peak |
+| Hierarchy complete | 12.4 | K equilibrated 2.0, P and R of the finest level 3.5, the first coarse operator 4.3, the rest 2.5 |
+| Cycle being built | 14.5 | the above, less what has been released, plus the fp32 copy of the level being read |
+| Iterating | 7.2 | K equilibrated 1.4, its lists 0.2, the fp32 cycle 5.4, vectors 0.2 |
 
-Together they would take the 384k peak from 8.6 to about 5.3 GiB, and the largest
-CTETRA10 cube on this machine from 1.2M to about 2M elements. The setup rows also apply to
-the host hierarchy the GPU backends build, which is what limited solid-hex 70 and
-shell-membrane 1320 in `PCG_LARGE_DECKS.md`.
+The first coarse operator of a linear-tetrahedron mesh has 2.1 times the nonzeros of K
+(387M against 182M): each aggregate carries six rigid-body modes and couples to about 70
+others, where a grid's three equations couple to about 15 grids.
 
-Stored transfers weigh even more on a sparser matrix. On linear tetrahedra P and R have
-1.7 times the nonzeros of K between them (38 a row each, against K's 44), so applying them
-from T as the GPU backends do (`AmgTentative`), which the CPU cycle does not yet, would
-save most of that there.
+| Change | Saves GiB at 8M CTETRA4 | Of |
+|---|---:|---|
+| Hand each level to the cycle as soon as the next operator exists, not once the hierarchy is complete | about 2 | the peak |
+| Read a level into the cycle a block of rows at a time, without a renumbered copy | about 1 | the peak |
+| Apply the finest P and R from T and A, as the GPU cycle does (`AmgTentative`); changes the cycle's rounding | about 1.8 | iterating, and 3.5 of the peak with the first row |
+| Find refinement's rows of K by column without an 8-byte index per entry | 0.7 | refinement |
 
-They do not reach 8M CTETRA10s, which needs the peak at 384k to be about 1.3 GiB. Of that,
-K in fp64 is 0.76 and the model 0.3.
+They do not reach 8M CTETRA10s, where K alone is 17 GB.
 
 ## 5. Proposal: a matrix-free quadratic level over the existing AMG
 
@@ -200,39 +232,38 @@ deck, and it is an 8M-element deck that already runs:
 | Cells a side | Elements | Equations | Seconds | CG iterations | Peak GiB |
 |---:|---:|---:|---:|---:|---:|
 | 40 | 384 000 | 206 757 | 3.5 | 29 | 1.1 |
-| 70 | 2 058 000 | 1 073 727 | 20.0 | 33 | 5.8 |
-| 110 | 7 986 000 | 4 102 887 | 81.6 | 37 | 23.6 |
+| 70 | 2 058 000 | 1 073 727 | 18.4 | 33 | 6.5 |
+| 110 | 7 986 000 | 4 102 887 | 74.3 | 37 | 19.1 |
 
 `cpu-pcg` on this branch, 8 pinned cores. The 8M-element run reads the deck in 16 s,
-checks it in 7 s, assembles in 6 s (5 windows), sets the AMG up in 37 s and iterates for
-13 s. After assembly and the trim it holds 4.6 GiB (the model and K); the AMG adds 17 GiB
-while iterating and 19 GiB at its peak.
+checks it in 7 s, assembles in 6 s (5 windows), sets the AMG up in 31 s and iterates for
+12 s. After assembly and the trim it holds 4.6 GiB (the model and K); the AMG adds
+14.5 GiB at its peak and 7.2 while iterating, of which the fp32 cycle is 5.4.
 
 So one cycle of this hierarchy, which is all the linear level needs each iteration, costs
-about a third of a second, and its setup about 37 s.
+about a third of a second, and its setup about 31 s.
 
 ### 5.4 Memory and time at 8M CTETRA10s
 
 | Held | GiB |
 |---|---:|
 | Model | 4.0 |
+| Fine level: connectivity, coordinates and equation numbers of the elements | 0.7 |
 | Fine vectors: CG's five, the cycle's four, loads, weights and solution | about 3.3 |
-| Linear-level K | 1.0 |
-| Its AMG as it is today, at its peak (5.3) | 19 |
-| Total | about 27 |
+| Linear-level K, until its AMG has read it | 1.0 |
+| Its AMG at its peak (5.3) | 14.5 |
+| Total at the peak | about 23.5 |
+| Total while iterating: the cycle alone, 5.4, since the linear level is not iterated on | about 13.4 |
 
-That is all the memory the workstation has free with its desktop running, so the AMG has
-to hold less first. Section 4's changes apply to it unchanged; if they take the 35 to 40%
-they are estimated to, the AMG's peak falls to about 12 GiB and the total to about 20.
+That fits the 27 GiB the workstation has free with its desktop running. The first two
+rows of section 4's table would take about 3 GiB more off the peak.
 
-Time, from the parts measured above: 30 s of fine products, 37 s of AMG setup, about 12 s
+Time, from the parts measured above: 30 s of fine products, 31 s of AMG setup, about 12 s
 of coarse cycles, and reading, checking and assembling the larger deck: two to three
 minutes for the solve of 32.4M equations.
 
 ### 5.5 What it would take
 
-0. Section 4, at least the first four rows: without them the linear level's AMG leaves no
-   room for the rest.
 1. A fine-level operator in place of an assembled K for `cpu-pcg`: products from element
    kernels (CTETRA10 first, with the Jacobian at each Gauss point so curved elements
    work), the diagonal for the smoother, and every other element and constraint through

@@ -23,7 +23,8 @@ namespace vibestran::detail {
 // the same columns, have the same list. A matrix's values stay in row order, so
 // this pattern serves them in any precision.
 struct AmgRowLists {
-    std::vector<int> start, list, columns;
+    std::vector<int> start, list;
+    UnsetVector<int> columns;
 
     explicit AmgRowLists(const AmgHostCsr& a) : AmgRowLists(std::vector<int>(a.ptr, a.ptr + a.nrows + 1), a.col) {}
     AmgRowLists(std::vector<int> ptr, const int* col) : start(std::move(ptr)), list(start.size() - 1) {
@@ -199,26 +200,9 @@ public:
 // cycle is SPD with the eigenvalues of B A in (0, 1], with no weight to choose.
 template<class Real> class AmgCpuCycleOf final : public AmgCpuCycle {
 public:
-    explicit AmgCpuCycleOf(const AmgHierarchy& h) : h_(h), levels_(h.levels.size()) {
-        std::vector<std::optional<AmgSweepOrder>> orders(h.levels.size());
-        for (std::size_t l = 0; l < h.levels.size(); ++l)
-            if (!h.levels[l].smoother.empty()) orders[l].emplace(*h.levels[l].A);
-        for (std::size_t l = 0; l < h.levels.size(); ++l) {
-            const auto& from = h.levels[l];
-            auto& to = levels_[l];
-            const AmgSweepOrder* order = orders[l] ? &*orders[l] : nullptr;
-            const AmgSweepOrder* next = l + 1 < orders.size() && orders[l + 1] ? &*orders[l + 1] : nullptr;
-            to.f.resize(from.A->nrows);
-            to.y.resize(from.A->nrows);
-            if (from.P) {
-                to.p.emplace(*from.P, order, next);
-                to.r.emplace(*from.R, next, order);
-            }
-            if (order) to.sweep.emplace(*from.A, *order);
-            to.x.resize(order ? from.A->nrows : 0);
-        }
-        if (orders.front()) fine_order_ = std::move(orders.front()->order);
-    }
+    explicit AmgCpuCycleOf(const AmgHierarchy& h) : AmgCpuCycleOf(h, nullptr) {}
+    // Of a hierarchy that allows it, each level is released as soon as it is taken.
+    explicit AmgCpuCycleOf(AmgHierarchy& h) : AmgCpuCycleOf(h, h.releasable() ? &h : nullptr) {}
 
     void apply(const std::vector<double>& r, std::vector<double>& z) override {
         auto& fine = levels_.front();
@@ -293,10 +277,45 @@ public:
     }
 
 private:
+    // From the coarsest level up, and a level's transfers before its operator: with
+    // release, the finest operator, the largest thing taken, is then taken when the
+    // least of the fp64 hierarchy is left beside it. Each matrix is released once it
+    // has been read, before its lists and sweeps are made.
+    AmgCpuCycleOf(const AmgHierarchy& h, AmgHierarchy* release) : h_(h), levels_(h.levels.size()) {
+        std::vector<std::optional<AmgSweepOrder>> orders(h.levels.size());
+        for (std::size_t l = 0; l < h.levels.size(); ++l)
+            if (!h.levels[l].smoother.empty()) orders[l].emplace(*h.levels[l].A);
+        for (std::size_t l = h.levels.size(); l-- > 0;) {
+            const auto& from = h.levels[l];
+            auto& to = levels_[l];
+            const AmgSweepOrder* order = orders[l] ? &*orders[l] : nullptr;
+            const AmgSweepOrder* next = l + 1 < orders.size() && orders[l + 1] ? &*orders[l + 1] : nullptr;
+            const auto rows = from.A->nrows;
+            to.f.resize(rows);
+            to.y.resize(rows);
+            to.x.resize(order ? rows : 0);
+            if (from.P) {
+                Renumbered p(*from.P, order, next, false);
+                if (release) release->release_prolongation(l);
+                to.p.emplace(std::move(p));
+                Renumbered r(*from.R, next, order, false);
+                if (release) release->release_restriction(l);
+                to.r.emplace(std::move(r));
+            }
+            if (l + 1 < orders.size()) orders[l + 1].reset();
+            std::optional<Renumbered> a;
+            if (order) a.emplace(*from.A, order, order, true);
+            if (release) release->release_operator(l);
+            if (order) to.sweep.emplace(std::move(*a), *order);
+        }
+        if (orders.front()) fine_order_ = std::move(orders.front()->order);
+    }
+
     // The rows of a matrix in the order `rows`, its columns renumbered by `columns`.
     struct Renumbered {
-        std::vector<int> ptr, col;
-        std::vector<Real> values;
+        std::vector<int> ptr;
+        UnsetVector<int> col;
+        UnsetVector<Real> values;
 
         Renumbered(const AmgHostCsr& a, const AmgSweepOrder* rows, const AmgSweepOrder* columns, bool sorted)
             : ptr(a.nrows + 1, 0), col(a.nnz), values(a.nnz) {
@@ -330,11 +349,10 @@ private:
     };
 
     struct Transfer {
-        std::vector<Real> values;
+        UnsetVector<Real> values;
         AmgRowLists lists;
         std::vector<int> blocks;
 
-        Transfer(const AmgHostCsr& a, const AmgSweepOrder* rows, const AmgSweepOrder* columns) : Transfer(Renumbered(a, rows, columns, false)) {}
         explicit Transfer(Renumbered m)
             : values(std::move(m.values)), lists(std::move(m.ptr), m.col.data()), blocks(amg_row_blocks(lists.start.data(), lists.list.size())) {}
     };
@@ -347,14 +365,15 @@ private:
         std::vector<int> blocks;
         std::vector<std::vector<int>> stages;
         std::vector<int> diagonal, lower_start, upper_start;
-        std::vector<Real> lower, upper, m;
+        UnsetVector<Real> lower, upper;
+        std::vector<Real> m;
 
         [[nodiscard]] int lower_length(int i) const { return diagonal[i]; }
         [[nodiscard]] int upper_length(int i) const { return lists.length(i) - diagonal[i] - 1; }
 
-        Sweep(const AmgHostCsr& a, const AmgSweepOrder& order) : Sweep(Renumbered(a, &order, &order, true), order) {}
         Sweep(Renumbered s, const AmgSweepOrder& order)
             : lists(std::move(s.ptr), s.col.data()), blocks(amg_row_blocks(lists.start.data(), lists.list.size())), stages(order.stages) {
+            UnsetVector<int>().swap(s.col);
             const auto n = std::ptrdiff_t(lists.list.size());
             diagonal.resize(lists.list.size());
             std::atomic<int> missing{-1};
@@ -404,7 +423,7 @@ private:
 // matrix through row lists too, without the column indices of its CSR.
 class AmgCpuEngine final : public AmgEngine {
 public:
-    AmgCpuEngine(const ScaledAmgMatrix& scaled, const AmgHierarchy& h, int max_iterations)
+    AmgCpuEngine(const ScaledAmgMatrix& scaled, AmgHierarchy& h, int max_iterations)
         : scaled_(scaled), h_(h), max_iterations_(max_iterations) { values_changed(); }
 
     std::pair<int, double> solve(const std::vector<double>& b, double tolerance, std::vector<double>& x) override {
@@ -435,6 +454,8 @@ public:
     void values_changed() override {
         const auto start = std::chrono::steady_clock::now();
         const auto& a = *scaled_.matrix;
+        // Before the cycle: of a hierarchy that allows it, the cycle releases the
+        // matrix's own column indices.
         lists_ = std::make_unique<const AmgRowLists>(a);
         blocks_ = amg_row_blocks(a.ptr, a.nrows);
         // Alone, the coarsest inverse is the whole cycle and has to be fp64.
@@ -454,7 +475,7 @@ private:
     }
 
     const ScaledAmgMatrix& scaled_;
-    const AmgHierarchy& h_;
+    AmgHierarchy& h_;
     int max_iterations_;
     std::unique_ptr<const AmgRowLists> lists_;
     std::vector<int> blocks_;
@@ -465,6 +486,6 @@ inline constexpr int kAmgCpuIterationLimit = 10000;
 
 inline AmgSystem::EngineFactory amg_cpu_engine(int max_iterations) {
     const int limit = max_iterations > 0 ? max_iterations : kAmgCpuIterationLimit;
-    return [limit](const ScaledAmgMatrix& scaled, const AmgHierarchy& h) { return std::make_unique<AmgCpuEngine>(scaled, h, limit); };
+    return [limit](const ScaledAmgMatrix& scaled, AmgHierarchy& h) { return std::make_unique<AmgCpuEngine>(scaled, h, limit); };
 }
 } // namespace vibestran::detail
