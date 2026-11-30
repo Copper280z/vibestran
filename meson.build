@@ -640,6 +640,7 @@ unit_test_sources = files(
   'tests/unit/test_near_nullspace.cpp',
   'tests/unit/test_amg_vcycle.cpp',
   'tests/unit/test_amg_cpu.cpp',
+  'tests/unit/test_amg_products.cpp',
   'tests/unit/test_output_writers.cpp',
   'tests/unit/test_coord_sys.cpp',
   'tests/unit/test_mpc_handler.cpp',

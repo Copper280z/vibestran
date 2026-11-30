@@ -29,6 +29,7 @@
 #include <amgcl/coarsening/plain_aggregates.hpp>
 #include <amgcl/coarsening/tentative_prolongation.hpp>
 #include <amgcl/detail/qr.hpp>
+#include "amg_products.hpp"
 #include "core/exceptions.hpp"
 #include "solver/near_nullspace.hpp"
 #include <algorithm>
@@ -175,16 +176,7 @@ inline std::tuple<std::shared_ptr<amgcl::backend::builtin<double, int, int>::mat
                   std::shared_ptr<amgcl::backend::builtin<double, int, int>::matrix>>
 smoothed_transfer(const amgcl::backend::builtin<double, int, int>::matrix& a, const std::vector<double>& weights,
                   const amgcl::backend::builtin<double, int, int>::matrix& t) {
-    amgcl::backend::builtin<double, int, int>::matrix smoother;
-    smoother.set_size(a.nrows, a.ncols, false);
-    smoother.set_nonzeros(a.nnz);
-    std::copy(a.ptr, a.ptr + a.nrows + 1, smoother.ptr);
-    std::copy(a.col, a.col + a.nnz, smoother.col);
-#pragma omp parallel for schedule(static)
-    for (std::ptrdiff_t i = 0; i < std::ptrdiff_t(a.nrows); ++i)
-        for (int j = a.ptr[i]; j < a.ptr[i + 1]; ++j)
-            smoother.val[j] = (a.col[j] == i ? 1.0 : 0.0) - weights[std::size_t(i)] * a.val[j];
-    auto p = amgcl::backend::product(smoother, t);
+    auto p = amg_smoothed_product(a, weights, t);
     auto r = amgcl::backend::transpose(*p);
     return {std::move(p), std::move(r)};
 }
