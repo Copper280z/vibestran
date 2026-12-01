@@ -667,12 +667,27 @@ struct Rbe3WeightGroup {
   std::vector<NodeId> nodes;
 };
 
+/// One grid's entry in an RBE3 UM list: components, in the grid's
+/// displacement coordinate system, that are dependent.
+struct Rbe3DependentDofs {
+  NodeId node{0};
+  DofSet components;
+};
+
 /// RBE3 — interpolation constraint element
 struct Rbe3 {
   ElementId eid{0};
   NodeId ref_node{0};   // reference (dependent) node
   DofSet refc;          // constrained DOFs on reference node
   std::vector<Rbe3WeightGroup> weight_groups;
+  /// UM: when not empty, the complete dependent set in place of REFC at the
+  /// reference grid. Its components are REFC components of the reference
+  /// grid or Ci components of independent grids, as many as REFC has.
+  std::vector<Rbe3DependentDofs> um;
+  /// ALPHA: thermal expansion coefficient; 0 means no thermal expansion.
+  double alpha{0.0};
+  /// TREF: the temperature at which the element has no thermal expansion.
+  double tref{0.0};
 };
 
 // ── SNORM card (user shell grid normal) ─────────────────────────────────────

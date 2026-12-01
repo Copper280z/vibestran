@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <span>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,15 @@ to_grid_frame(const Model &model, NodeId nid, const std::array<double, 6> &v);
 /// With the constraints of analysis_spcs. Only used in tests.
 [[nodiscard]] DofMap build_analysis_dof_map(const Model &model, const SubCase &sc);
 
+/// The subcase's nodal temperatures: TEMP cards of its TEMPERATURE(LOAD) set
+/// (the load set when none is named), and that set's TEMPD for the rest.
+/// Empty when the subcase has no temperatures.
+[[nodiscard]] std::unordered_map<NodeId, double>
+build_nodal_temperature_map(const Model &model, const SubCase &sc);
+
+/// The MPC system: enforced SPCs, RBE2/RBE3 and the subcase's MPC set. With
+/// use_spc_values (statics), SPC values and RBE3 thermal expansion become
+/// affine offsets; without it (modal), every equation is homogeneous.
 void build_analysis_mpc_system(const Model &model, const SubCase &sc,
                                std::span<const Spc> spcs, DofMap &dof_map,
                                MpcHandler &mpc_handler, bool use_spc_values);

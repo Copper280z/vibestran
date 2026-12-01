@@ -1823,12 +1823,91 @@ ENDDATA
     EXPECT_EQ(groups[2].nodes, (std::vector<NodeId>{NodeId(5)}));
 
     // The UM keyword ends the weight groups: its grid/component pairs are
-    // not read as a weight group with weight 7.
+    // read as the dependent set, not as a weight group with weight 7.
     const Model um = BdfParser::parse_string(
         "BEGIN BULK\nRBE3,1,,10,123456,1.,123,1,2,+\n+,UM,7,123\nENDDATA\n");
     ASSERT_EQ(um.rbe3s.size(), 1u);
     EXPECT_EQ(um.rbe3s[0].weight_groups.size(), 1u);
+    ASSERT_EQ(um.rbe3s[0].um.size(), 1u);
+    EXPECT_EQ(um.rbe3s[0].um[0].node, NodeId(7));
 }
+
+TEST(BdfParser, Rbe3ReadsUmPairsAndAlphaWithTref) {
+    // The Nastran layout: UM pairs run onto a continuation whose first data
+    // field is blank, then ALPHA and TREF. Bare and quoted keywords alike.
+    const Model m = BdfParser::parse_string(R"(BEGIN BULK
+RBE3,1,,10,123456,1.,123,1,2,+
++,2.,123,3,+
++,UM,10,456,1,12,2,3,+
++,,3,3,,,,,+
++,"ALPHA",1.2-5,20.
+ENDDATA
+)");
+    ASSERT_EQ(m.rbe3s.size(), 1u);
+    const Rbe3 &rbe = m.rbe3s[0];
+    ASSERT_EQ(rbe.weight_groups.size(), 2u);
+    EXPECT_EQ(rbe.weight_groups[1].nodes, (std::vector<NodeId>{NodeId(3)}));
+    ASSERT_EQ(rbe.um.size(), 4u);
+    const std::vector<std::pair<int, int>> expected{{10, 456}, {1, 12}, {2, 3}, {3, 3}};
+    for (size_t k = 0; k < expected.size(); ++k) {
+        EXPECT_EQ(rbe.um[k].node, NodeId(expected[k].first)) << k;
+        EXPECT_EQ(rbe.um[k].components.mask, DofSet::from_int(expected[k].second).mask) << k;
+    }
+    EXPECT_DOUBLE_EQ(rbe.alpha, 1.2e-5);
+    EXPECT_DOUBLE_EQ(rbe.tref, 20.0);
+
+    // ALPHA alone, without TREF, leaves TREF at 0.
+    const Model alpha_only = BdfParser::parse_string(
+        "BEGIN BULK\nRBE3,1,,10,123,1.,123,1,2,+\n+,ALPHA,1.-5\nENDDATA\n");
+    EXPECT_TRUE(alpha_only.rbe3s[0].um.empty());
+    EXPECT_DOUBLE_EQ(alpha_only.rbe3s[0].alpha, 1.e-5);
+    EXPECT_DOUBLE_EQ(alpha_only.rbe3s[0].tref, 0.0);
+}
+
+TEST(BdfParser, Rbe3UmAndAlphaSectionsRejectMalformedData) {
+    const auto error_with = [](const std::string &tail) {
+        return parse_error_of("BEGIN BULK\nRBE3,1,,10,123,1.,123,1,2,+\n+," + tail +
+                              "\nENDDATA\n");
+    };
+    EXPECT_NE(error_with("UM,1").find("UM grid 1 has no component"), std::string::npos);
+    EXPECT_NE(error_with("UM,1,7").find("not a set of components"), std::string::npos);
+    EXPECT_NE(error_with("UM,1,0").find("not a set of components"), std::string::npos);
+    EXPECT_NE(error_with("UM").find("UM lists no grids"), std::string::npos);
+    EXPECT_NE(error_with("ALPHA,1.-5,0.,UM,1,1").find("before ALPHA"), std::string::npos);
+    EXPECT_NE(error_with("ALPHA").find("ALPHA has no value"), std::string::npos);
+    EXPECT_NE(error_with("ALPHA,-1.-5").find("negative"), std::string::npos);
+    EXPECT_NE(error_with("ALPHA,1.-5,0.,7.").find("unexpected '7.'"), std::string::npos);
+    // ALPHA and TREF are reals like any other.
+    EXPECT_NE(error_with("ALPHA,1.-5,20").find("decimal point"), std::string::npos);
+}
+
+TEST(Model, Rbe3UmMustNameTheCompleteDependentSet) {
+    // REFC 123 has three components, so UM must list three, each a REFC
+    // component of the reference grid or a Ci component of an independent
+    // grid, none twice.
+    const std::string head = "BEGIN BULK\nGRID,1,,0.,0.,0.\nGRID,2,,1.,0.,0.\n"
+                             "GRID,10,,.5,0.,0.\nRBE3,1,,10,123,1.,12,1,2,+\n+,UM,";
+    const auto validation_error = [&](const std::string &um) -> std::string {
+        try {
+            BdfParser::parse_string(head + um + "\nENDDATA\n").validate();
+        } catch (const SolverError &e) {
+            return e.what();
+        }
+        return {};
+    };
+    EXPECT_EQ(validation_error("10,3,1,12"), "");
+    EXPECT_NE(validation_error("10,3,1,1").find("lists 2 dependent components but REFC has 3"),
+              std::string::npos);
+    EXPECT_NE(validation_error("10,3,1,13").find("grid 1 component 3 is neither"),
+              std::string::npos);
+    EXPECT_NE(validation_error("10,34,1,1").find("grid 10 component 4 is neither"),
+              std::string::npos);
+    EXPECT_NE(validation_error("10,3,1,1,1,1").find("lists grid 1 component 1 twice"),
+              std::string::npos);
+    EXPECT_NE(validation_error("10,3,99,12").find("99"), std::string::npos);
+}
+
+
 
 TEST(BdfParser, Rbe3RejectsAWeightWithoutAPointAndMalformedGroups) {
     // The first weight written as an integer used to be accepted as 1.0.

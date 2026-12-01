@@ -62,7 +62,10 @@ independent comparisons.
 - **Loads**: FORCE, MOMENT, SLOAD, TEMP/TEMPD, PLOAD, PLOAD1 (CBAR/CBEAM), PLOAD2, PLOAD4,
   GRAV, ACCEL1; QBDY1, QBDY2, QHBDY, QVECT and QVOL in heat transfer.
 - **Constraints**: SPC, SPC1, GRID PS, MPC/MPCADD, RBE2, RBE3, and Nastran's AUTOSPC at every
-  grid (`PARAM,EPZERO`, `PARAM,AUTOSPC,NO`).
+  grid (`PARAM,EPZERO`, `PARAM,AUTOSPC,NO`). RBE3 takes `UM` (the complete dependent set, as
+  many components as REFC) and `ALPHA`/`TREF`: in statics the independent grids' motion is
+  fitted after removing the free expansion α(T − TREF)·r about the reference grid, T being the
+  mean temperature of the element's grids. RBE2's ALPHA is read but not applied.
 - **Coordinate systems**: CORD1R/C/S, CORD2R/C/S; GRDSET defaults.
 - **Mass**: consistent by default, unlike Nastran; `PARAM,COUPMASS,-1` gives lumped mass (HRZ
   for continuum elements). Massless DOFs are condensed exactly in the eigensolver.

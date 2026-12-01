@@ -1,7 +1,9 @@
 // Constraint forces at supported RBE/MPC attachments, with analytical loads.
 #include "core/coord_sys.hpp"
 #include "io/bdf_parser.hpp"
+#include "solver/eigensolver_backend.hpp"
 #include "solver/linear_static.hpp"
+#include "solver/modal.hpp"
 #include "solver/solver_backend.hpp"
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -497,4 +499,160 @@ ENDDATA
     EXPECT_NE(text.find(result.constraint_force_error), std::string::npos);
     EXPECT_EQ(text.find("S P C   F O R C E S"), std::string::npos);
     EXPECT_NE(text.find("D I S P L A C E M E N T S"), std::string::npos);
+}
+
+// ── RBE3 UM and ALPHA ────────────────────────────────────────────────────────
+
+namespace {
+
+// Four corner grids of a 2 x 2 square on grounded springs of unequal
+// stiffness, and RBE3 20 fitting reference grid 5's six components to their
+// translations (weight 1 at grids 1 and 3, 2 at grids 2 and 4, so the
+// weighted centroid is (1, 1, 0)). rbe3_tail continues the RBE3 card.
+std::string spring_square(const std::string& case_control, const std::string& reference,
+                          const std::string& rbe3_tail, const std::string& bulk) {
+    std::string deck = "SOL 101\nCEND\n" + case_control +
+                       "DISPLACEMENT=ALL\nSPCFORCES=ALL\nMPCFORCES=ALL\nBEGIN BULK\n"
+                       "GRID,1,,0.,0.,0.\nGRID,2,,2.,0.,0.\nGRID,3,,2.,2.,0.\nGRID,4,,0.,2.,0.\n"
+                       "GRID,5,," + reference + "\n";
+    for (int grid = 1; grid <= 4; ++grid)
+        for (int component = 1; component <= 3; ++component)
+            deck += std::format("CELAS2,{},{:#},{},{}\n", 10 * grid + component,
+                                1000. * (grid + 2 * component), grid, component);
+    return deck + "RBE3,20,,5,123456,1.,123,1,3,2.,123,+\n+,2,4" + rbe3_tail + "\n" + bulk +
+           "ENDDATA\n";
+}
+
+std::array<double, 6> displacement_of(const SubCaseResults& result, int node) {
+    for (const auto& displacement : result.displacements)
+        if (displacement.node == NodeId{node})
+            return displacement.d;
+    ADD_FAILURE() << "no displacement for grid " << node;
+    return {};
+}
+
+} // namespace
+
+TEST(Rbe3UmAndAlpha, UmGivesTheSameSolutionAndConstraintForces) {
+    // UM moves the dependent set from the reference grid to corner DOFs. The
+    // constraint is the same, so displacements, spring (SPC) and MPC forces
+    // must match the default; only which DOFs are eliminated changes.
+    const std::string loads = "FORCE,2,5,0,1.,3.,-2.,5.\nMOMENT,2,5,0,1.,1.,.5,-2.\n";
+    const auto solve_with = [&](const std::string& tail) {
+        return solve_forces(BdfParser::parse_string(
+            spring_square("LOAD=2\n", ".5,.7,1.", tail, loads)));
+    };
+    const auto plain = solve_with("");
+    for (const std::string um : {",+\n+,UM,1,123,2,23,4,3", ",+\n+,UM,5,456,1,12,3,3"}) {
+        SCOPED_TRACE(um);
+        const auto moved = solve_with(um);
+        for (int grid = 1; grid <= 5; ++grid) {
+            const auto a = displacement_of(plain, grid), b = displacement_of(moved, grid);
+            for (size_t d = 0; d < 6; ++d)
+                EXPECT_NEAR(b[d], a[d], 1e-12 + 1e-9 * std::abs(a[d]))
+                    << "grid " << grid << " component " << d + 1;
+        }
+        for (int grid = 1; grid <= 5; ++grid) {
+            const auto* a = force_at(plain.mpc_forces, grid);
+            const auto* b = force_at(moved.mpc_forces, grid);
+            ASSERT_NE(a, nullptr) << grid;
+            ASSERT_NE(b, nullptr) << grid;
+            for (size_t d = 0; d < 6; ++d)
+                EXPECT_NEAR(b->f[d], a->f[d], 1e-9 * (1. + std::abs(a->f[d])))
+                    << "grid " << grid << " component " << d + 1;
+        }
+    }
+    // The loads reach the springs: the MPC force at the reference grid
+    // balances the applied force (3, -2, 5).
+    const auto* reference = force_at(plain.mpc_forces, 5);
+    ASSERT_NE(reference, nullptr);
+    EXPECT_NEAR(reference->f[0], -3., 1e-9);
+    EXPECT_NEAR(reference->f[1], 2., 1e-9);
+    EXPECT_NEAR(reference->f[2], -5., 1e-9);
+}
+
+TEST(Rbe3UmAndAlpha, ExpansionMovesTheReferenceFromHeldGrids) {
+    // Unloaded, the springs hold the corners at rest, and the reference
+    // follows the element's free expansion about it: the fit of
+    // e (x_i - x_ref) is a translation e (x_bar - x_ref), so
+    // u_ref = e (x_ref - x_bar) = 1e-5 * 100 * ((3, 1, 0) - (1, 1, 0)), with no
+    // rotation. With UM the same.
+    for (const std::string um : {"", ",+\n+,UM,1,123,2,23,4,3"}) {
+        SCOPED_TRACE(um);
+        const std::string tail =
+            um.empty() ? ",+\n+,ALPHA,1.-5" : um + ",+\n+,ALPHA,1.-5";
+        const auto result = solve_forces(BdfParser::parse_string(
+            spring_square("TEMP(LOAD)=3\n", "3.,1.,0.", tail, "TEMPD,3,100.\n")));
+        const auto reference = displacement_of(result, 5);
+        const std::array<double, 6> expected{2e-3, 0., 0., 0., 0., 0.};
+        for (size_t d = 0; d < 6; ++d)
+            EXPECT_NEAR(reference[d], expected[d], 1e-15) << d + 1;
+        for (int grid = 1; grid <= 4; ++grid)
+            for (const double value : displacement_of(result, grid))
+                EXPECT_NEAR(value, 0., 1e-15) << grid;
+    }
+}
+
+TEST(Rbe3UmAndAlpha, ElementTemperatureIsTheMeanOverItsGridsFromTref) {
+    // Only the reference grid has a temperature (400); the corners are at
+    // TREF = 50, so T = (400 + 4 * 50) / 5 = 120 and e = 1e-5 * 70.
+    const auto result = solve_forces(BdfParser::parse_string(spring_square(
+        "TEMP(LOAD)=3\n", "3.,1.,0.", ",+\n+,ALPHA,1.-5,50.", "TEMP,3,5,400.\n")));
+    EXPECT_NEAR(displacement_of(result, 5)[0], 7e-4 * 2., 1e-15);
+    // At TREF everywhere there is no expansion.
+    const auto at_tref = solve_forces(BdfParser::parse_string(spring_square(
+        "TEMP(LOAD)=3\n", "3.,1.,0.", ",+\n+,ALPHA,1.-5,50.", "TEMPD,3,50.\n")));
+    EXPECT_NEAR(displacement_of(at_tref, 5)[0], 0., 1e-18);
+}
+
+TEST(Rbe3UmAndAlpha, FreeExpansionOfTheCornersLeavesOnlyTheirRigidMotion) {
+    // Corners enforced to e (x_i - x_ref) + v: their free expansion about the
+    // reference plus a translation v. The reference then moves by v alone.
+    // Without ALPHA it would follow the corners' fitted motion instead,
+    // v + e (x_bar - x_ref).
+    const double e = 1e-3; // 1e-5 * 100
+    const std::array<double, 3> v{1e-3, -2e-3, 5e-4};
+    const std::array<std::array<double, 3>, 4> corners{
+        {{0., 0., 0.}, {2., 0., 0.}, {2., 2., 0.}, {0., 2., 0.}}};
+    const std::array<double, 3> x_ref{3., 1., .5};
+    std::string spcs;
+    for (int grid = 1; grid <= 4; ++grid)
+        for (int c = 0; c < 3; ++c)
+            spcs += std::format(
+                "SPC,1,{},{},{:#.17g}\n", grid, c + 1,
+                e * (corners[static_cast<size_t>(grid - 1)][static_cast<size_t>(c)] -
+                     x_ref[static_cast<size_t>(c)]) +
+                    v[static_cast<size_t>(c)]);
+    const std::array<double, 3> x_bar{1., 1., 0.};
+    for (const bool alpha : {true, false}) {
+        SCOPED_TRACE(alpha);
+        const auto result = solve_forces(BdfParser::parse_string(spring_square(
+            "SPC=1\nTEMP(LOAD)=3\n", "3.,1.,.5", alpha ? ",+\n+,ALPHA,1.-5" : "",
+            spcs + "TEMPD,3,100.\n")));
+        const auto reference = displacement_of(result, 5);
+        for (size_t c = 0; c < 3; ++c)
+            EXPECT_NEAR(reference[c], v[c] + (alpha ? 0. : e * (x_bar[c] - x_ref[c])), 1e-15)
+                << c + 1;
+        for (size_t c = 3; c < 6; ++c)
+            EXPECT_NEAR(reference[c], 0., 1e-15) << c + 1;
+    }
+}
+
+TEST(Rbe3UmAndAlpha, ModesIgnoreThermalExpansion) {
+    // Thermal expansion is a load: SOL 103 with ALPHA and temperatures gives
+    // the modes it gives without them.
+    const auto modes = [](const std::string& tail) {
+        std::string deck = spring_square("METHOD=1\nTEMP(LOAD)=3\n", ".5,.7,1.", tail,
+                                         "CONM2,90,5,0,2.\nEIGRL,1,,,3\nTEMPD,3,100.\n");
+        deck.replace(deck.find("SOL 101"), 7, "SOL 103");
+        ModalSolver solver(std::make_unique<SpectraEigensolverBackend>());
+        return solver.solve(BdfParser::parse_string(deck)).subcases.at(0).modes;
+    };
+    const auto plain = modes("");
+    const auto expanding = modes(",+\n+,ALPHA,1.-5");
+    ASSERT_EQ(plain.size(), 3u);
+    ASSERT_EQ(expanding.size(), plain.size());
+    for (size_t k = 0; k < plain.size(); ++k)
+        EXPECT_NEAR(expanding[k].eigenvalue, plain[k].eigenvalue,
+                    1e-12 * plain[k].eigenvalue) << k;
 }

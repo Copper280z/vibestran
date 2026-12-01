@@ -436,6 +436,8 @@ void remap_node(Model& model, NodeId old_id, NodeId keep_id) {
         remap(rbe3.ref_node);
         for (auto& wg : rbe3.weight_groups)
             remap_vec(wg.nodes);
+        for (auto& dependent : rbe3.um)
+            remap(dependent.node);
     }
 }
 

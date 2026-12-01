@@ -5,6 +5,7 @@
 #include "core/coord_sys.hpp"
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -64,7 +65,56 @@ struct Rbe3Column {
     NodeId node{0};
     int component{0};
     Eigen::Matrix3d axes{Eigen::Matrix3d::Identity()};
+    Eigen::Vector3d offset{Eigen::Vector3d::Zero()}; // from the reference grid, basic
 };
+
+using DofKey = std::pair<NodeId, int>; // grid, 1-based basic component
+
+// The temperature change alpha acts on: the mean over the element's grids
+// less TREF. A grid without a temperature is at TREF.
+double rbe3_temperature_change(
+    const Rbe3& rbe, const std::unordered_map<NodeId, double>& temperatures) {
+    std::vector<NodeId> grids{rbe.ref_node};
+    for (const auto& group : rbe.weight_groups)
+        grids.insert(grids.end(), group.nodes.begin(), group.nodes.end());
+    std::sort(grids.begin(), grids.end(),
+              [](NodeId a, NodeId b) { return a.value < b.value; });
+    grids.erase(std::unique(grids.begin(), grids.end()), grids.end());
+    double sum = 0.0;
+    for (const NodeId grid : grids) {
+        const auto it = temperatures.find(grid);
+        sum += it != temperatures.end() ? it->second : rbe.tref;
+    }
+    return sum / static_cast<double>(grids.size()) - rbe.tref;
+}
+
+// The basic DOF that stands for each UM component as an equation's pivot:
+// the basic axis with the largest share of the component's direction, each
+// axis used once per grid and block. A grid in the basic system gets the
+// component itself, as Nastran's m-set does.
+std::vector<DofKey> um_pivots(const Rbe3& rbe, const Model& model) {
+    std::vector<DofKey> pivots;
+    std::map<std::pair<NodeId, int>, std::array<bool, 3>> used;
+    for (const Rbe3DependentDofs& entry : rbe.um) {
+        const Mat3 axes = model.displacement_axes(entry.node);
+        for (int component = 1; component <= 6; ++component) {
+            if (!entry.components.has(component))
+                continue;
+            const int block = component <= 3 ? 0 : 3;
+            const int axis = component - 1 - block;
+            auto& taken = used[{entry.node, block}];
+            int best = -1;
+            for (int basic = 0; basic < 3; ++basic)
+                if (!taken[static_cast<size_t>(basic)] &&
+                    (best < 0 || std::abs(axes(basic, axis)) >
+                                     std::abs(axes(best, axis))))
+                    best = basic;
+            taken[static_cast<size_t>(best)] = true;
+            pivots.push_back({entry.node, block + best + 1});
+        }
+    }
+    return pivots;
+}
 
 Eigen::MatrixXd select_matrix(const Eigen::MatrixXd& matrix,
                               const std::vector<int>& rows,
@@ -90,7 +140,8 @@ Eigen::MatrixXd select_rows(const Eigen::MatrixXd& matrix,
 // Weighted least-squares fit of independent scalar DOFs to the six rigid-body
 // motions at the reference grid. A = sum(w H H^T), B_j = -w H. Components
 // omitted from REFC are eliminated with a generalized Schur complement.
-void expand_rbe3(const Rbe3& rbe, const Model& model, std::vector<Mpc>& out) {
+void expand_rbe3(const Rbe3& rbe, const Model& model, std::vector<Mpc>& out,
+                 const std::unordered_map<NodeId, double>& temperatures) {
     const GridPoint& reference = model.node(rbe.ref_node);
     const Eigen::Vector3d reference_position{
         reference.position.x, reference.position.y, reference.position.z};
@@ -130,7 +181,8 @@ void expand_rbe3(const Rbe3& rbe, const Model& model, std::vector<Mpc>& out) {
                 }
                 a.noalias() += group.weight * h * h.transpose();
                 b_columns.push_back(-group.weight * h);
-                columns.push_back({node, component, independent_axes});
+                columns.push_back({node, component, independent_axes,
+                                   position - reference_position});
             }
         }
     }
@@ -188,8 +240,29 @@ void expand_rbe3(const Rbe3& rbe, const Model& model, std::vector<Mpc>& out) {
             rbe.eid.value, retained.size(), rank_check.rank()));
     }
 
+    // Thermal expansion: each independent translation is measured from its
+    // freely expanded position, A u_ref + B (u - t) = 0, so B t is the
+    // right-hand side. Rotations do not expand.
+    Eigen::VectorXd rhs = Eigen::VectorXd::Zero(
+        static_cast<Eigen::Index>(retained.size()));
+    if (rbe.alpha > 0.0 && !temperatures.empty()) {
+        const double strain =
+            rbe.alpha * rbe3_temperature_change(rbe, temperatures);
+        Eigen::VectorXd expansion = Eigen::VectorXd::Zero(b_reduced.cols());
+        for (size_t col = 0; col < columns.size(); ++col) {
+            const Rbe3Column& source = columns[col];
+            if (source.component <= 3)
+                expansion(static_cast<Eigen::Index>(col)) =
+                    strain * source.offset.dot(
+                                 source.axes.col(source.component - 1));
+        }
+        rhs = b_reduced * expansion;
+    }
+
+    // Each reduced equation on the basic components of its DOFs.
+    std::vector<std::map<DofKey, double>> rows(retained.size());
     for (size_t row = 0; row < retained.size(); ++row) {
-        std::map<std::pair<NodeId, int>, double> coefficients;
+        std::map<DofKey, double>& coefficients = rows[row];
         for (size_t col = 0; col < retained.size(); ++col) {
             const int local_component = retained[col];
             const int offset = local_component < 3 ? 0 : 3;
@@ -213,14 +286,80 @@ void expand_rbe3(const Rbe3& rbe, const Model& model, std::vector<Mpc>& out) {
                               static_cast<Eigen::Index>(col)) * axis(basic);
             }
         }
+    }
 
-        const double scale = std::max(
-            a_reduced.row(static_cast<Eigen::Index>(row)).cwiseAbs().maxCoeff(),
-            b_reduced.row(static_cast<Eigen::Index>(row)).cwiseAbs().maxCoeff());
-        const double tolerance =
-            10.0 * std::numeric_limits<double>::epsilon() * scale;
+    const auto row_tolerance = [](const std::map<DofKey, double>& row) {
+        double scale = 0.0;
+        for (const auto& [key, coefficient] : row)
+            scale = std::max(scale, std::abs(coefficient));
+        return 10.0 * std::numeric_limits<double>::epsilon() * scale;
+    };
+
+    if (!rbe.um.empty()) {
+        // UM names the dependent set: solve the equations for it, so each
+        // row has one UM pivot with coefficient 1 and none of the others.
+        const std::vector<DofKey> pivots = um_pivots(rbe, model);
+        if (pivots.size() != rows.size())
+            throw SolverError(std::format(
+                "RBE3 {} UM lists {} components for {} equations",
+                rbe.eid.value, pivots.size(), rows.size()));
+        std::map<DofKey, Eigen::Index> key_index;
+        for (const auto& row : rows)
+            for (const auto& [key, coefficient] : row)
+                key_index.try_emplace(key, 0);
+        Eigen::Index next = 0;
+        for (auto& [key, index] : key_index)
+            index = next++;
+        const auto n = static_cast<Eigen::Index>(rows.size());
+        Eigen::MatrixXd dense = Eigen::MatrixXd::Zero(n, next);
+        for (Eigen::Index row = 0; row < n; ++row)
+            for (const auto& [key, coefficient] : rows[static_cast<size_t>(row)])
+                dense(row, key_index.at(key)) = coefficient;
+        Eigen::MatrixXd pivot_block = Eigen::MatrixXd::Zero(n, n);
+        for (Eigen::Index col = 0; col < n; ++col) {
+            const auto it = key_index.find(pivots[static_cast<size_t>(col)]);
+            if (it != key_index.end())
+                pivot_block.col(col) = dense.col(it->second);
+        }
+        Eigen::FullPivLU<Eigen::MatrixXd> lu(pivot_block);
+        lu.setThreshold(1e-10);
+        if (lu.rank() < n)
+            throw SolverError(std::format(
+                "RBE3 {}: its {} equations cannot be solved for the UM "
+                "components (rank {}); choose UM components the element's "
+                "equations determine",
+                rbe.eid.value, n, lu.rank()));
+        const Eigen::MatrixXd solved = lu.solve(dense);
+        const Eigen::VectorXd solved_rhs = lu.solve(rhs);
+        for (Eigen::Index row = 0; row < n; ++row) {
+            std::map<DofKey, double> coefficients;
+            for (const auto& [key, index] : key_index)
+                coefficients[key] = solved(row, index);
+            // The other pivots are zero in this row by construction.
+            for (Eigen::Index other = 0; other < n; ++other)
+                if (other != row)
+                    coefficients.erase(pivots[static_cast<size_t>(other)]);
+            const DofKey pivot = pivots[static_cast<size_t>(row)];
+            const double tolerance = row_tolerance(coefficients);
+            Mpc mpc;
+            mpc.sid = MpcSetId{0};
+            mpc.rhs = solved_rhs(row);
+            mpc.terms.push_back({pivot.first, pivot.second, coefficients.at(pivot)});
+            coefficients.erase(pivot);
+            for (const auto& [key, coefficient] : coefficients)
+                if (std::abs(coefficient) > tolerance)
+                    mpc.terms.push_back({key.first, key.second, coefficient});
+            out.push_back(std::move(mpc));
+        }
+        return;
+    }
+
+    for (size_t row = 0; row < retained.size(); ++row) {
+        std::map<DofKey, double>& coefficients = rows[row];
+        const double tolerance = row_tolerance(coefficients);
         Mpc mpc;
         mpc.sid = MpcSetId{0};
+        mpc.rhs = rhs(static_cast<Eigen::Index>(row));
 
         auto preferred = coefficients.end();
         for (auto it = coefficients.begin(); it != coefficients.end(); ++it) {

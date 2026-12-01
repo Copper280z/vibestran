@@ -134,33 +134,6 @@ namespace {
   return apply_rotation(rotation_matrix(cs_it->second, position), direction);
 }
 
-[[nodiscard]] std::unordered_map<NodeId, double>
-build_nodal_temperature_map(const Model &model, const SubCase &sc) {
-  std::unordered_map<NodeId, double> nodal_temps;
-  int temp_set = sc.temp_load_set;
-  if (temp_set == 0)
-    temp_set = sc.load_set.value;
-
-  // TEMP/TEMPD are always looked up by direct SID match against the temperature
-  // set — they do not participate in LOAD card combination.
-  for (const auto &load : model.loads) {
-    if (const TempLoad *tl = std::get_if<TempLoad>(&load)) {
-      if (tl->sid == LoadSetId(temp_set))
-        nodal_temps[tl->node] = tl->temperature;
-    }
-  }
-
-  const auto tempd_it = model.tempd.find(temp_set);
-  if (tempd_it != model.tempd.end()) {
-    const double t_default = tempd_it->second;
-    for (const auto &[nid, _] : model.nodes) {
-      if (!nodal_temps.contains(nid))
-        nodal_temps[nid] = t_default;
-    }
-  }
-  return nodal_temps;
-}
-
 [[nodiscard]] double
 average_temperature(const std::vector<NodeId> &nodes,
                     const std::unordered_map<NodeId, double> &nodal_temps,

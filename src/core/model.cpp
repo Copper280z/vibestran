@@ -2,6 +2,8 @@
 #include "core/model.hpp"
 #include "core/coord_sys.hpp"
 #include <format>
+#include <bit>
+#include <map>
 #include <algorithm>
 #include <span>
 #include <type_traits>
@@ -267,6 +269,46 @@ void Model::validate() const {
         require_grids(std::span(&rbe.ref_node, 1), what);
         for (const Rbe3WeightGroup& group : rbe.weight_groups)
             require_grids(group.nodes, what);
+        if (rbe.um.empty())
+            continue;
+
+        // UM replaces the dependent set, so it must name as many DOFs as
+        // REFC, each a REFC component of the reference grid or a Ci
+        // component of an independent grid, none twice.
+        std::map<NodeId, DofSet> allowed;
+        allowed[rbe.ref_node].mask |= rbe.refc.mask;
+        for (const Rbe3WeightGroup& group : rbe.weight_groups)
+            for (const NodeId grid : group.nodes)
+                allowed[grid].mask |= group.component.mask;
+        std::map<NodeId, DofSet> listed;
+        int count = 0;
+        for (const Rbe3DependentDofs& entry : rbe.um) {
+            require_grids(std::span(&entry.node, 1), what + " UM");
+            const auto it = allowed.find(entry.node);
+            for (int component = 1; component <= 6; ++component) {
+                if (!entry.components.has(component))
+                    continue;
+                if (it == allowed.end() || !it->second.has(component))
+                    throw SolverError(std::format(
+                        "{}: UM grid {} component {} is neither a REFC component "
+                        "of reference grid {} nor an independent component of "
+                        "the element",
+                        what, entry.node.value, component, rbe.ref_node.value));
+                if (listed[entry.node].has(component))
+                    throw SolverError(std::format(
+                        "{}: UM lists grid {} component {} twice", what,
+                        entry.node.value, component));
+                listed[entry.node].mask |=
+                    static_cast<uint8_t>(1 << (component - 1));
+                ++count;
+            }
+        }
+        const int refc_count = std::popcount(static_cast<unsigned>(rbe.refc.mask));
+        if (count != refc_count)
+            throw SolverError(std::format(
+                "{}: UM lists {} dependent components but REFC has {}; UM "
+                "must list the complete dependent set",
+                what, count, refc_count));
     }
 
     // Check load nodes exist

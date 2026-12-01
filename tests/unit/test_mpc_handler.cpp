@@ -7,6 +7,9 @@
 #include "elements/rbe_constraints.hpp"
 #include "io/bdf_parser.hpp"
 #include <gtest/gtest.h>
+#include <Eigen/Dense>
+#include <unordered_map>
+#include <map>
 #include <cmath>
 #include <algorithm>
 #include <iterator>
@@ -583,6 +586,142 @@ TEST(Rbe3Expansion, TranslationsDetermineReferenceRotation) {
     EXPECT_NEAR(equations[0].terms[0].coeff, 2.0, 1e-12);
     EXPECT_NEAR(equations[0].terms[1].coeff, 1.0, 1e-12);
     EXPECT_NEAR(equations[0].terms[2].coeff, -1.0, 1e-12);
+}
+
+namespace {
+// Four grids at the corners of a 2 x 2 square, grid 2 with a displacement
+// frame turned 30 degrees about z, and an RBE3 reference grid off the
+// square's center, its six components fitted to the corners' translations.
+Model rbe3_square(const std::string &um) {
+    const Model model = BdfParser::parse_string(R"(BEGIN BULK
+CORD2R,7,,0.,0.,0.,0.,0.,1.,+
++,.8660254037844387,.5,0.
+GRID,1,,0.,0.,0.
+GRID,2,,2.,0.,0.,7
+GRID,3,,2.,2.,0.
+GRID,4,,0.,2.,0.
+GRID,10,,.5,.7,1.
+RBE3,1,,10,123456,1.,123,1,3,2.,123,+
++,2,4)" + um + "\nENDDATA\n");
+    return model;
+}
+
+using Key = std::pair<int, int>;
+Eigen::MatrixXd dense_rows(const std::vector<Mpc> &rows, const std::map<Key, int> &columns) {
+    Eigen::MatrixXd dense = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(rows.size()),
+                                                  static_cast<Eigen::Index>(columns.size()));
+    for (size_t r = 0; r < rows.size(); ++r)
+        for (const MpcTerm &term : rows[r].terms)
+            dense(static_cast<Eigen::Index>(r), columns.at({term.node.value, term.dof})) +=
+                term.coeff;
+    return dense;
+}
+} // namespace
+
+TEST(Rbe3Expansion, UmSolvesTheSameEquationsForTheUmComponents) {
+    std::vector<Mpc> plain, um;
+    const Model without_um = rbe3_square("");
+    expand_rbe3(without_um.rbe3s.at(0), without_um, plain);
+    const Model with_um = rbe3_square(",+\n+,UM,1,123,2,23,4,3");
+    expand_rbe3(with_um.rbe3s.at(0), with_um, um);
+    ASSERT_EQ(plain.size(), 6u);
+    ASSERT_EQ(um.size(), 6u);
+
+    // Each row's first term is its UM component, with coefficient 1, and no
+    // row holds another row's UM component. Grid 2's components 2 and 3 are
+    // in frame 7, so their pivots are the basic axes closest to them.
+    const std::vector<Key> pivots{{1, 1}, {1, 2}, {1, 3}, {2, 2}, {2, 3}, {4, 3}};
+    for (size_t row = 0; row < um.size(); ++row) {
+        EXPECT_EQ(um[row].terms.front().node.value, pivots[row].first) << row;
+        EXPECT_EQ(um[row].terms.front().dof, pivots[row].second) << row;
+        EXPECT_NEAR(um[row].terms.front().coeff, 1.0, 1e-12) << row;
+        for (size_t term = 1; term < um[row].terms.size(); ++term) {
+            const Key key{um[row].terms[term].node.value, um[row].terms[term].dof};
+            EXPECT_EQ(std::count(pivots.begin(), pivots.end(), key), 0) << row;
+        }
+    }
+
+    // Both are the same constraint: the UM rows lie in the span of the
+    // plain rows, which have full rank.
+    std::map<Key, int> columns;
+    for (const auto *rows : {&plain, &um})
+        for (const Mpc &mpc : *rows)
+            for (const MpcTerm &term : mpc.terms)
+                columns.try_emplace({term.node.value, term.dof}, 0);
+    int next = 0;
+    for (auto &[key, index] : columns)
+        index = next++;
+    const Eigen::MatrixXd a = dense_rows(plain, columns);
+    Eigen::MatrixXd stacked(12, a.cols());
+    stacked << a, dense_rows(um, columns);
+    Eigen::FullPivLU<Eigen::MatrixXd> plain_rank(a), stacked_rank(stacked);
+    plain_rank.setThreshold(1e-10);
+    stacked_rank.setThreshold(1e-10);
+    EXPECT_EQ(plain_rank.rank(), 6);
+    EXPECT_EQ(stacked_rank.rank(), 6);
+}
+
+TEST(Rbe3Expansion, UmTheEquationsCannotDetermineIsAnError) {
+    // Grids on the y axis: their y translations do not enter the rotation
+    // about z, the one REFC component, so UM cannot name grid 2's T2.
+    Model model = make_model_n_nodes(3);
+    model.nodes.at(NodeId{1}).position = Vec3{0.0, 0.0, 0.0};
+    model.nodes.at(NodeId{2}).position = Vec3{0.0, 1.0, 0.0};
+    model.nodes.at(NodeId{3}).position = Vec3{0.0, -1.0, 0.0};
+    Rbe3 rbe;
+    rbe.eid = ElementId{11};
+    rbe.ref_node = NodeId{1};
+    rbe.refc = DofSet::from_nastran_string("6");
+    rbe.weight_groups.push_back(
+        {1.0, DofSet::from_nastran_string("12"), {NodeId{2}, NodeId{3}}});
+    rbe.um.push_back({NodeId{2}, DofSet::from_nastran_string("2")});
+    std::vector<Mpc> equations;
+    try {
+        expand_rbe3(rbe, model, equations);
+        ADD_FAILURE() << "expected an error";
+    } catch (const SolverError &e) {
+        EXPECT_NE(std::string(e.what()).find("cannot be solved for the UM components"),
+                  std::string::npos) << e.what();
+    }
+    // T1 enters it, so it can be the dependent DOF.
+    rbe.um = {{NodeId{2}, DofSet::from_nastran_string("1")}};
+    EXPECT_NO_THROW(expand_rbe3(rbe, model, equations));
+}
+
+TEST(Rbe3Expansion, ThermalExpansionIsTheRightHandSide) {
+    // Reference at x = 0, grids at x = -1 and 3: 2 u1 - u2 - u3 = rhs. With
+    // strain e = alpha (T - TREF), the grids' free expansion is -e and 3e, so
+    // rhs = -(-e) - 3e = -2e and, with the grids held, u1 = -e = e (0 - 1):
+    // the reference moves away from the grids' centroid at x = 1.
+    Model model = make_model_n_nodes(3);
+    model.nodes.at(NodeId{1}).position = Vec3{0.0, 0.0, 0.0};
+    model.nodes.at(NodeId{2}).position = Vec3{-1.0, 0.0, 0.0};
+    model.nodes.at(NodeId{3}).position = Vec3{3.0, 0.0, 0.0};
+    Rbe3 rbe;
+    rbe.eid = ElementId{12};
+    rbe.ref_node = NodeId{1};
+    rbe.refc = DofSet::from_nastran_string("1");
+    rbe.weight_groups.push_back(
+        {1.0, DofSet::from_nastran_string("1"), {NodeId{2}, NodeId{3}}});
+    rbe.alpha = 1e-3;
+    rbe.tref = 100.0;
+
+    const auto rhs_with = [&](const std::unordered_map<NodeId, double> &temperatures) {
+        std::vector<Mpc> equations;
+        expand_rbe3(rbe, model, equations, temperatures);
+        EXPECT_EQ(equations.size(), 1u);
+        EXPECT_NEAR(equations.at(0).terms.at(0).coeff, 2.0, 1e-12);
+        return equations.at(0).rhs;
+    };
+    // All grids at 200: e = 0.1.
+    EXPECT_NEAR(rhs_with({{NodeId{1}, 200.}, {NodeId{2}, 200.}, {NodeId{3}, 200.}}), -0.2,
+                1e-14);
+    // The element's temperature is the mean over its grids, a grid without
+    // one at TREF: (400 + 100 + 100) / 3 - 100 = 100, e = 0.1 again.
+    EXPECT_NEAR(rhs_with({{NodeId{2}, 400.}}), -0.2, 1e-14);
+    // At TREF, or without temperatures, there is no expansion.
+    EXPECT_EQ(rhs_with({{NodeId{1}, 100.}, {NodeId{2}, 100.}, {NodeId{3}, 100.}}), 0.0);
+    EXPECT_EQ(rhs_with({}), 0.0);
 }
 
 TEST(MpcForceRecovery, CoupledBlockAndChainTransmitLoadsToSupport) {

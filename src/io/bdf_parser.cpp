@@ -17,6 +17,7 @@
 #include <iterator>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -3457,15 +3458,21 @@ void BdfParser::process_rbe3(ParseContext &ctx,
   rbe.ref_node = NodeId(parse_int(f[3], ctx.line_num));
   rbe.refc     = DofSet::from_int(parse_int(f[4], ctx.line_num));
 
+  // The UM and ALPHA keywords, written bare or in quotes, end the weight
+  // groups and start their own sections.
+  const auto keyword = [&](const std::string &field) {
+    std::string word = uppercase_copy(without_blanks(field));
+    std::erase(word, '"');
+    return word == "UM" || word == "ALPHA" ? word : std::string{};
+  };
+
   // Weight groups start at field 5: a real weight, an integer component set,
   // then integer grid IDs. A weight needs its decimal point, which is what
   // separates it from a grid ID, so "1" after a grid is a grid, not a weight.
-  // The UM and ALPHA keywords end the groups; their data are not read.
   size_t i = 5;
   while (i < f.size()) {
     if (f[i].empty()) { ++i; continue; }
-    const std::string word = uppercase_copy(f[i]);
-    if (word == "UM" || word == "ALPHA")
+    if (!keyword(f[i]).empty())
       break;
 
     const auto weight = parse_real(without_blanks(f[i]));
@@ -3493,10 +3500,7 @@ void BdfParser::process_rbe3(ParseContext &ctx,
     // Grid IDs run until the next weight, keyword or the end of the card.
     while (i < f.size()) {
       if (f[i].empty()) { ++i; continue; }
-      if (parse_real(without_blanks(f[i])))
-        break;
-      const std::string next = uppercase_copy(f[i]);
-      if (next == "UM" || next == "ALPHA")
+      if (parse_real(without_blanks(f[i])) || !keyword(f[i]).empty())
         break;
       wg.nodes.push_back(NodeId(parse_int(f[i], ctx.line_num)));
       ++i;
@@ -3506,6 +3510,81 @@ void BdfParser::process_rbe3(ParseContext &ctx,
       throw ParseError(std::format("Line {}: RBE3 {}: weight group {} has no grids",
                                    ctx.line_num, rbe.eid.value, wg.weight));
     rbe.weight_groups.push_back(std::move(wg));
+  }
+
+  // "UM", GM1, CM1, GM2, CM2, ...: the dependent set in place of REFC, as
+  // grid/component pairs. "ALPHA", ALPHA, TREF: thermal expansion. Each
+  // section appears at most once, UM first. Blank fields between pairs are
+  // the continuation layout and are skipped.
+  const auto next_field = [&]() -> std::optional<std::string> {
+    while (i < f.size() && f[i].empty())
+      ++i;
+    if (i >= f.size())
+      return std::nullopt;
+    return f[i++];
+  };
+  bool seen_um = false;
+  bool seen_alpha = false;
+  while (const auto field = next_field()) {
+    const std::string section = keyword(*field);
+    if (section.empty())
+      throw ParseError(std::format(
+          "Line {}: RBE3 {}: unexpected '{}' after the weight groups",
+          ctx.line_num, rbe.eid.value, *field));
+    if (section == "UM") {
+      if (seen_um || seen_alpha)
+        throw ParseError(std::format(
+            "Line {}: RBE3 {}: UM must appear once, before ALPHA",
+            ctx.line_num, rbe.eid.value));
+      seen_um = true;
+      while (i < f.size()) {
+        const size_t at = i;
+        const auto grid = next_field();
+        if (!grid)
+          break;
+        if (!keyword(*grid).empty()) {
+          i = at; // the next section
+          break;
+        }
+        const auto component = next_field();
+        if (!component || !keyword(*component).empty())
+          throw ParseError(std::format(
+              "Line {}: RBE3 {}: UM grid {} has no component", ctx.line_num,
+              rbe.eid.value, *grid));
+        const int components = parse_int(*component, ctx.line_num);
+        if (components <= 0 || DofSet::from_int(components).mask == 0 ||
+            std::to_string(components).find_first_not_of("123456") !=
+                std::string::npos)
+          throw ParseError(std::format(
+              "Line {}: RBE3 {}: UM component '{}' is not a set of components "
+              "1-6",
+              ctx.line_num, rbe.eid.value, *component));
+        rbe.um.push_back({NodeId(parse_int(*grid, ctx.line_num)),
+                          DofSet::from_int(components)});
+      }
+      if (rbe.um.empty())
+        throw ParseError(std::format("Line {}: RBE3 {}: UM lists no grids",
+                                     ctx.line_num, rbe.eid.value));
+    } else {
+      if (seen_alpha)
+        throw ParseError(std::format("Line {}: RBE3 {}: ALPHA appears twice",
+                                     ctx.line_num, rbe.eid.value));
+      seen_alpha = true;
+      const auto alpha = next_field();
+      if (!alpha)
+        throw ParseError(std::format("Line {}: RBE3 {}: ALPHA has no value",
+                                     ctx.line_num, rbe.eid.value));
+      rbe.alpha = parse_double(*alpha, ctx.line_num);
+      if (rbe.alpha < 0.0)
+        throw ParseError(std::format(
+            "Line {}: RBE3 {}: ALPHA {} is negative", ctx.line_num,
+            rbe.eid.value, rbe.alpha));
+      const size_t at = i;
+      if (const auto tref = next_field(); tref && keyword(*tref).empty())
+        rbe.tref = parse_double(*tref, ctx.line_num);
+      else
+        i = at;
+    }
   }
 
   ctx.model.rbe3s.push_back(std::move(rbe));
