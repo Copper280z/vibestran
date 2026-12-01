@@ -119,13 +119,13 @@ SolverResults run_patch(const std::function<std::array<double, 6>(double, double
   os << "SOL 101\nCEND\nSUBCASE 1\n  SPC = 1\n  LOAD = 1\n  DISPLACEMENT = ALL\n"
         "  STRESS = ALL\nBEGIN BULK\n";
   for (int i = 0; i < 8; ++i)
-    os << std::format("GRID,{},,{},{},0.\n", i + 1, kPatchXY[static_cast<size_t>(i)][0],
+    os << std::format("GRID,{},,{:#},{:#},0.\n", i + 1, kPatchXY[static_cast<size_t>(i)][0],
                       kPatchXY[static_cast<size_t>(i)][1]);
   for (int e = 0; e < 10; ++e) {
     const auto &q = kPatchTrias[static_cast<size_t>(e)];
     os << std::format("CTRIA3,{},1,{},{},{}\n", e + 1, q[0], q[1], q[2]);
   }
-  os << std::format("PSHELL,1,1,{},1,,1\nMAT1,1,1.0E6,,0.25\n", t);
+  os << std::format("PSHELL,1,1,{:#},1,,1\nMAT1,1,1.0E6,,0.25\n", t);
   for (int i = 0; i < 4; ++i) {
     const auto v = exact(kPatchXY[static_cast<size_t>(i)][0], kPatchXY[static_cast<size_t>(i)][1]);
     for (int k = 0; k < 5; ++k)
@@ -177,7 +177,7 @@ TEST(ShellTria3, TransverseShearIsRecovered) {
   os << "SOL 101\nCEND\nSUBCASE 1\n  SPC = 1\n  LOAD = 1\n  FORCE = ALL\nBEGIN BULK\n";
   for (int j = 0; j < 2; ++j)
     for (int i = 0; i <= 20; ++i)
-      os << std::format("GRID,{},,{},{},0.\n", 1 + i + 21 * j, 0.5 * i, 1.0 * j);
+      os << std::format("GRID,{},,{:#},{:#},0.\n", 1 + i + 21 * j, 0.5 * i, 1.0 * j);
   int e = 1;
   for (int i = 0; i < 20; ++i) {
     const int a = 1 + i;
@@ -246,7 +246,7 @@ TEST(ShellTria3, TiltedSnormDirectorsKeepThinPlateBending) {
     const auto id = [](int i, int j) { return 1 + i + 21 * j; };
     for (int j = 0; j <= 4; ++j)
       for (int i = 0; i <= 20; ++i) {
-        os << std::format("GRID,{},,{},{},0.\n", id(i, j), 0.05 * i, 0.05 * j);
+        os << std::format("GRID,{},,{:#},{:#},0.\n", id(i, j), 0.05 * i, 0.05 * j);
         if (snorm != nullptr)
           os << std::format("SNORM,{},0,{}\n", id(i, j), snorm);
       }

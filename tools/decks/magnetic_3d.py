@@ -14,7 +14,11 @@ Its dimensions, synthetic steel curve and coarse mesh are illustrative.
 import argparse
 import itertools
 import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 
 
 def structured_mesh(axis, element="tet"):
@@ -116,23 +120,23 @@ def deck(kind="loop", n=8, extent=2.0, angle=0.0, current=1.0, element="tet"):
         nodes = [tuple(.01*x for x in point) for point in nodes]
     lines = ["SOL MAGSTAT", "CEND", "TITLE = " + kind + " magnetic example"]
     lines += ["MAGBC=1"] if kind == "uniform" else ["LOAD=1"]
-    lines += ["BEGIN BULK", "MATMAG,1,1", "PSOLID,1,1"]
+    lines += ["BEGIN BULK", "MATMAG,1,1.", "PSOLID,1,1"]
     if kind == "motor":
         # Rotor frame 30 turns with the rotor; the magnets follow its x axis.
         lines += ["MATMAG,2,,1", "PSOLID,2,2",
-                  f"CORD2R,30,,0,0,0,0,0,1,{math.cos(radians):.16g},{math.sin(radians):.16g},0",
+                  f"CORD2R,30,,0.,0.,0.,0.,0.,1.,{real(math.cos(radians))},{real(math.sin(radians))},0.",
                   "MATMAG,3,1.05,,1.2", "PMAG,3,3,30,1"]
-        lines += ["TABLEBH,1", ",0,0,1,200,1.5,1200", ",1.8,8000,2,50000,ENDT"]
+        lines += ["TABLEBH,1", ",0.,0.,1.,200.,1.5,1200.", ",1.8,8000.,2.,50000.,ENDT"]
     for i, p in enumerate(nodes, 1):
-        lines.append(f"GRID,{i},," + ",".join(f"{x:.16g}" for x in p))
+        lines.append(f"GRID,{i},," + ",".join(real(x) for x in p))
     for i, (cell, material) in enumerate(zip(cells, materials), 1):
         lines.append(f"{ {4: 'CTETRA',6: 'CPENTA',8: 'CHEXA'}[len(cell)]},{i},{material}," + ",".join(map(str, cell)))
     if kind == "uniform":
         lines += ["MBC,1,0,UNIFORM,0.1,0.2,0.3"]
     if kind in ("loop", "motor"):
         scale = .01 if kind == "motor" else 1
-        lines += ["MATCOND,10,5.8e7", f"PWIRE,10,10,ROUND,{.06*scale}",
-                  "PARAM,WIRESIDE,12", "PARAM,WIRELAY,1", f"PARAM,WIRESTEP,{.25*scale}"]
+        lines += ["MATCOND,10,5.8e7", f"PWIRE,10,10,ROUND,{real(.06*scale)}",
+                  "PARAM,WIRESIDE,12", "PARAM,WIRELAY,1", f"PARAM,WIRESTEP,{real(.25*scale)}"]
         paths = [[(-.6, -.6, 0), (.6, -.6, 0), (.6, .6, 0), (-.6, .6, 0)]]
         if kind == "motor":
             paths = [[(x, -.375, -.625), (x, .375, -.625),
@@ -142,13 +146,13 @@ def deck(kind="loop", n=8, extent=2.0, angle=0.0, current=1.0, element="tet"):
         for path in paths:
             element_ids = []
             for i, p in enumerate(path):
-                lines.append(f"GRID,{next_grid+i},," + ",".join(f"{scale*x:.16g}" for x in p))
+                lines.append(f"GRID,{next_grid+i},," + ",".join(real(scale*x) for x in p))
                 eid = next_element+i
                 element_ids.append(eid)
                 lines.append(f"CWIRE,{eid},10,{next_grid+i},{next_grid+(i+1)%4}")
             # Each loop is its own circuit, named after its first segment.
             lines += [f"WIREPATH,{element_ids[0]},{element_ids[0]}",
-                      f"ICIRC,1,{element_ids[0]},{current}"]
+                      f"ICIRC,1,{element_ids[0]},{real(current)}"]
             next_grid += 4
             next_element += 4
     if kind in ("coil", "motor"):
@@ -186,10 +190,10 @@ def deck(kind="loop", n=8, extent=2.0, angle=0.0, current=1.0, element="tet"):
         if kind == "coil":
             if not selected:
                 raise ValueError("Mesh too coarse to represent coil; use n=12 or finer")
-            lines += ["COIL,1,1,20,1", f"ICIRC,1,1,{current}"]
+            lines += ["COIL,1,1,20.,1", f"ICIRC,1,1,{real(current)}"]
         else:
             lines += ["MFORCE,1,FACES,1,0"]
-    lines += ["MPROBE,1,0,0,0,0", "MPROBE,2,0,0,0," + ("0.008" if kind == "motor" else "0.3"), "ENDDATA"]
+    lines += ["MPROBE,1,0,0.,0.,0.", "MPROBE,2,0,0.,0.," + ("0.008" if kind == "motor" else "0.3"), "ENDDATA"]
     return "\n".join(lines) + "\n"
 
 

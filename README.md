@@ -67,7 +67,9 @@ independent comparisons.
 - **Mass**: consistent by default, unlike Nastran; `PARAM,COUPMASS,-1` gives lumped mass (HRZ
   for continuum elements). Massless DOFs are condensed exactly in the eigensolver.
 - **Input formats**: Nastran BDF, and CalculiX/Abaqus `.inp` (experimental: C3D8, C3D4,
-  C3D10, C3D6, S4, S3 and their R variants; see `include/io/inp_parser.hpp`).
+  C3D10, C3D6, S4, S3 and their R variants; see `include/io/inp_parser.hpp`). As in Nastran,
+  a BDF real needs its decimal point (`2.`, `1.E3`, `1.+3`): `2` or `1E3` in a real field is
+  an error, and `PARAM,COUPMASS` is an integer. `.inp` reals may omit the point.
 
 ## Output
 

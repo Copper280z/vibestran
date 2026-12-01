@@ -36,7 +36,7 @@ constexpr double degree = pi / 180;
 
 // The rotor (PID 2) as ESET 20, turned by MOTION 1 about basic z.
 std::string rotor_motion(double start, double step, int count) {
-  return std::format("ESET,20,PROP,2\nMOTION,1,20,0,ROTATE,{:.17g},{:.17g},{}\n",
+  return std::format("ESET,20,PROP,2\nMOTION,1,20,0,ROTATE,{:#.17g},{:#.17g},{}\n",
                      start, step, count);
 }
 // Iron stator (PID 3), linear or on the iron curve.
@@ -100,7 +100,7 @@ TEST(MagneticTransient, InsulatingRotorReproducesTheStaticTorqueAtEveryAngle) {
   g.rotor_rings = g.stator_rings = 2;
   g.rotor_property = 2;
   g.cards = magnetized_rotor(1.) + rotor_motion(7, -15, 25) +
-            "MBC,1,0,UNIFORM,.3,0,0\n";
+            "MBC,1,0,UNIFORM,.3,0.,0.\n";
   auto m = model(g);
   m.subcases[0].motion = 1;
   m.subcases[0].boundary = 1;
@@ -134,7 +134,7 @@ TEST(MagneticTransient, RotatingDiskDissipatesAndBrakesInAStationaryField) {
   g.rotor_rings = g.stator_rings = 3;
   g.rotor_property = 2;
   g.cards = "MATMAG,2,1.\nPMAG2D,2,2\nMATCOND,2,1.E6\n"
-            "MBC,1,0,UNIFORM,.2,0,0\nESET,20,PROP,2\n";
+            "MBC,1,0,UNIFORM,.2,0.,0.\nESET,20,PROP,2\n";
   auto m = model(g);
   m.options.transient = true;
   m.subcases[0].motion = 1;
@@ -180,7 +180,7 @@ TEST(MagneticTransient, RotatingCylinderConvergesToTheTransverseDiffusionSolutio
   Machine g;
   g.rotor_property = 2;
   g.cards = "MATMAG,2,1.\nPMAG2D,2,2\nMATCOND,2,3.E7\n"
-            "MBC,1,0,UNIFORM,.2,0,0\nESET,20,PROP,2\n";
+            "MBC,1,0,UNIFORM,.2,0.,0.\nESET,20,PROP,2\n";
   const double a = g.rotor, r = g.stator;
   const auto [at_surface, gradient] = bessel(wave * a);
   const Complex scale = b0 * r /
@@ -392,7 +392,7 @@ TEST(Motion, MagnetInAUniformFieldFollowsTheAnalyticTorque) {
     g.stator_rings = divisions / 6;
     g.rotor_property = 2;
     g.cards = magnetized_rotor(br) + rotor_motion(0, 30, 12) +
-              std::format("MBC,1,0,UNIFORM,{},0.,0.\n", b0);
+              std::format("MBC,1,0,UNIFORM,{:#},0.,0.\n", b0);
     auto m = model(g);
     m.subcases = {subcase(1, 0, 1)};
     m.subcases[0].boundary = 1;
@@ -581,7 +581,7 @@ TEST(Motion, BandMagnetInAUniformFieldFollowsTheAnalyticTorque) {
     g.rotor_property = 2;
     g.gap = "PAIRGAP,9,BAND\n";
     g.cards = magnetized_rotor(br) + rotor_motion(0, 30, 12) +
-              std::format("MBC,1,0,UNIFORM,{},0.,0.\n", b0);
+              std::format("MBC,1,0,UNIFORM,{:#},0.,0.\n", b0);
     auto m = model(g);
     m.subcases = {subcase(1, 0, 1)};
     m.subcases[0].boundary = 1;

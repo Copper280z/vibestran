@@ -82,7 +82,7 @@ Built build(const Design &d) {
   auto grid = [&](int ring, int j, double r, int total) {
     const int id = 1000 * ring + j + 1;
     const double t = 2 * pi * j / total;
-    grids += std::format("GRID,{},,{:.17g},{:.17g},0.\n", id, r * std::cos(t), r * std::sin(t));
+    grids += std::format("GRID,{},,{:#.17g},{:#.17g},0.\n", id, r * std::cos(t), r * std::sin(t));
     out.grids.push_back(id);
     return id;
   };
@@ -206,7 +206,7 @@ Built build(const Design &d) {
     text += std::format("ESET,{}", set);
     for (int id : ids)
       text += std::format(",{}", id);
-    text += std::format("\nCOIL2D,{},{},{:.17g}\n", set, set, (half ? -1 : 1) * sign * d.turns);
+    text += std::format("\nCOIL2D,{},{},{:#.17g}\n", set, set, (half ? -1 : 1) * sign * d.turns);
     phases[static_cast<size_t>(phase)].push_back(set);
   }
   for (int k = 0; k < 3; ++k) {
@@ -245,7 +245,7 @@ std::string gap_probes() {
   std::string out;
   for (int k = 0; k < 6; ++k) {
     const double t = (7 + 61 * k) * degree, r = .0195;
-    out += std::format("MPROBE,{},0,{:.17g},{:.17g},0.\n", k + 1, r * std::cos(t), r * std::sin(t));
+    out += std::format("MPROBE,{},0,{:#.17g},{:#.17g},0.\n", k + 1, r * std::cos(t), r * std::sin(t));
   }
   return out;
 }
@@ -340,7 +340,7 @@ TEST(Periodic, AntiPeriodicHalfIsTheWholeMachine) {
     SCOPED_TRACE(saturating ? "saturating steel" : "linear iron");
     Design d;
     d.saturating = saturating;
-    d.cards = (saturating ? "ICIRC,5,1,60.\nICIRC,5,2,-25.\nICIRC,5,3,-35.\nPARAM,MAGTOL,1e-12\n"
+    d.cards = (saturating ? "ICIRC,5,1,60.\nICIRC,5,2,-25.\nICIRC,5,3,-35.\nPARAM,MAGTOL,1.e-12\n"
                           : "ICIRC,5,1,8.\nICIRC,5,2,-3.\nICIRC,5,3,-5.\n") +
               gap_probes();
     d.control = "LOAD = 5\n";
@@ -426,7 +426,7 @@ TEST(Periodic, DriveSweepOfTheHalfIsTheWholeMachines) {
   // THETA0 AUTO finds the same d axis: the torque, dq quantities and
   // back-EMF at each position are the whole machine's.
   Design d;
-  d.cards = "MOTION,1,20,0,ROTATE,0.,1.5,6\n,1000.\nDRIVE,10,SINE,7,10.,20.\n,1,2,3\n";
+  d.cards = "MOTION,1,20,0,ROTATE,0.,1.5,6\n,1000.\nDRIVE,10,SINE,7.,10.,20.\n,1,2,3\n";
   d.control = "SUBCASE 1\n  MOTION = 1\n  DRIVE = 10\n";
   const auto half = solved(model_of(d)), full = solved(model_of(whole(d)));
   ASSERT_EQ(half.cases.size(), 1U);
@@ -472,7 +472,7 @@ std::string mirror_deck(bool half) {
   const auto grid = [&](int i, int j) { return 1 + i + (nx + 1) * j; };
   for (int j = j0; j <= 2 * ny; ++j)
     for (int i = 0; i <= nx; ++i)
-      out += std::format("GRID,{},,{:.17g},{:.17g},0.\n", grid(i, j), x0 + h * i, y0 + h * j);
+      out += std::format("GRID,{},,{:#.17g},{:#.17g},0.\n", grid(i, j), x0 + h * i, y0 + h * j);
   std::map<int, std::vector<int>> coils;
   std::string normal;
   for (int j = j0; j < 2 * ny; ++j)
@@ -497,7 +497,7 @@ std::string mirror_deck(bool half) {
     out += std::format("ESET,{}", set);
     for (int id : ids)
       out += std::format(",{}", id);
-    out += std::format("\nCOIL2D,{},{},{}\n", set, set, set % 2 ? 40 : -40);
+    out += std::format("\nCOIL2D,{},{},{:#}\n", set, set, set % 2 ? 40. : -40.);
   }
   out += half ? "CIRCUIT,1,1,11,1,12,1\n" : "CIRCUIT,1,1,11,1,12,1,13,1\n,14,1\n";
   out += "ICIRC,5,1,12.\n";
@@ -701,7 +701,7 @@ std::string strip_deck(const Strip &s) {
   for (size_t b = 0; b < s.rows.size(); ++b)
     for (int j = 0; j <= s.columns; ++j) {
       const Vector x = s.at(s.rows[b], j);
-      out += std::format("GRID,{},,{:.17g},{:.17g},0.\n", 1 + j + 1000 * b, x.x(), x.y());
+      out += std::format("GRID,{},,{:#.17g},{:#.17g},0.\n", 1 + j + 1000 * b, x.x(), x.y());
     }
   std::map<int, std::vector<int>> sets;
   for (int b = 0; b + 1 < static_cast<int>(s.rows.size()); ++b)
@@ -734,7 +734,7 @@ std::string coils(const std::set<int> &present, bool anti) {
       continue;
     const int k = pid - 10;
     const int sign = (k % 3 == 1 ? -1 : 1) * (anti && k / 3 % 2 ? -1 : 1);
-    out += std::format("PMAG2D,{},1\nCOIL2D,{},{},{}\n", pid, 200 + k, 110 + k, 40 * sign);
+    out += std::format("PMAG2D,{},1\nCOIL2D,{},{},{:#}\n", pid, 200 + k, 110 + k, 40. * sign);
     circuits[static_cast<size_t>(std::array{0, 2, 1}[k % 3])] += std::format(",{},1", 200 + k);
   }
   for (size_t k = 0; k < 3; ++k)

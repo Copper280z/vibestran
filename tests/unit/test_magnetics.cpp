@@ -121,7 +121,7 @@ std::string error_of(const auto &result) {
 std::string mesh_cards(const Model &m) {
   std::string out;
   for (const auto &[id, g] : m.nodes)
-    out += std::format("GRID,{},,{:.17g},{:.17g},{:.17g}\n", id,
+    out += std::format("GRID,{},,{:#.17g},{:#.17g},{:#.17g}\n", id,
                        g.position.x(), g.position.y(), g.position.z());
   for (const auto &c : m.elements) {
     const char *name = m.options.planar
@@ -321,26 +321,52 @@ TEST(MagneticMaterial, NonlinearEnergyGradientTangentAndVacuumExtrapolation) {
   EXPECT_NEAR(response.h.z(), -1.2 / (mu0 * 1.05), 1e-9);
 }
 
+TEST(MagneticParser, RealsNeedTheirDecimalPointAsInABdf) {
+  // The magnetics dialect follows the Nastran rule: "1" is an integer, so in
+  // a real field it is an error that says what is missing, in bulk data and
+  // in case control alike.
+  const std::string head = "SOL MAGSTAT\nCEND\nBEGIN BULK\n";
+  for (const std::string &card :
+       {"MATMAG,1,1\n", "MATMAG,1,1E3\n", "GRID,1,,0.,0,0.\n", "MATCOND,2,5\n",
+        "PARAM,MAGTOL,1E-9\n", "TABLEBH,1\n,0.,0.,1.,100,ENDT\n"}) {
+    const auto parsed = parse_string(head + card + "ENDDATA\n");
+    const auto message = error_of(parsed);
+    EXPECT_NE(message.find("reals need a decimal point"), std::string::npos)
+        << card << ": " << message;
+  }
+  const auto harmonic = parse_string("SOL MAGHARM\nCEND\nFREQUENCY = 60\nBEGIN BULK\nENDDATA\n");
+  EXPECT_NE(error_of(harmonic).find("'60'"), std::string::npos) << error_of(harmonic);
+
+  // The same cards with their points parse, with the values intended.
+  const auto good = parse_string(head +
+                                 "MATMAG,1,1.E3\nPSOLID,1,1\nCTETRA,1,1,1,2,3,4\n"
+                                 "GRID,1,,0.,0.,0.\nGRID,2,,1.E0,0.,0.\nGRID,3,,0.,1.,0.\n"
+                                 "GRID,4,,0.,2.-1,1.\nENDDATA\n");
+  ASSERT_TRUE(std::holds_alternative<Model>(good)) << error_of(good);
+  EXPECT_DOUBLE_EQ(std::get<Model>(good).nodes.at(2).position.x(), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<Model>(good).nodes.at(4).position.y(), 0.2);
+}
+
 TEST(MagneticParser, UnitsCoordinatesContinuationAndLoadCombinations) {
   const std::string deck = R"(SOL MAGSTAT
 CEND
 LOAD=20
 BEGIN BULK
 PARAM,MAGLEN,1.-3
-CORD2R,10,,100,0,0,100,0,1
-+,101,0,0
-GRID,1,10,0,0,0
-GRID,2,10,100,0,0
-GRID,3,10,0,100,0
-GRID,4,10,0,0,100
+CORD2R,10,,100.,0.,0.,100.,0.,1.
++,101.,0.,0.
+GRID,1,10,0.,0.,0.
+GRID,2,10,100.,0.,0.
+GRID,3,10,0.,100.,0.
+GRID,4,10,0.,0.,100.
 CTETRA,1,1,1,2,3,4
 PSOLID,1,1
-MATMAG,1,1
+MATMAG,1,1.
 MATCOND,2,5.8D7
-PWIRE,2,2,RECT,2,1
+PWIRE,2,2,RECT,2.,1.
 CWIRE,2,2,1,2,0.,0.,1.
 WIREPATH,7,2
-ICIRC,10,7,-2
+ICIRC,10,7,-2.
 LOAD,20,3.,-4.,10
 ENDDATA
 )";
@@ -725,7 +751,7 @@ TEST(MagneticParser, PropertySetsCircuitsAndSourceNamespaceAreValidated) {
   for (auto &c : mesh.elements)
     c.property = c.id % 2 ? 1 : 2;
   const std::string head = "SOL MAGSTAT\nCEND\nBEGIN BULK\nPSOLID,1,1\n"
-                           "PSOLID,2,1\nPSOLID,3,1\nMATMAG,1,1\n" +
+                           "PSOLID,2,1\nPSOLID,3,1\nMATMAG,1,1.\n" +
                            mesh_cards(mesh);
   auto parse = [&](const std::string &cards) {
     return parse_string(head + cards + "ENDDATA\n");
@@ -746,8 +772,8 @@ TEST(MagneticParser, PropertySetsCircuitsAndSourceNamespaceAreValidated) {
   // Sources and circuits share one namespace, and current goes on the
   // circuit rather than on its members.
   const std::string wires = "MATCOND,2,5.8e7\nPWIRE,2,2,ROUND,.01\n"
-                            "GRID,90,,-.5,-.5,0\nGRID,91,,.5,-.5,0\n"
-                            "GRID,92,,0,.5,0\nCWIRE,90,2,90,91\n"
+                            "GRID,90,,-.5,-.5,0.\nGRID,91,,.5,-.5,0.\n"
+                            "GRID,92,,0.,.5,0.\nCWIRE,90,2,90,91\n"
                             "CWIRE,91,2,92,91\nCWIRE,92,2,92,90\n"
                             "WIREPATH,10,90\n";
   EXPECT_TRUE(std::holds_alternative<Model>(
@@ -777,12 +803,12 @@ TEST(MagneticIO, IncludesFixedFieldsAndResultFieldValues) {
   {
     std::ofstream out(path);
     out << "SOL MAGSTAT\nCEND\nMAGBC=1\nBEGIN BULK\nINCLUDE "
-           "'volume.inc'\nMBC,1,0,UNIFORM,0,0,0.25\nMPROBE,1,0,0.1,0.1,"
+           "'volume.inc'\nMBC,1,0,UNIFORM,0.,0.,0.25\nMPROBE,1,0,0.1,0.1,"
            "0.1\nENDDATA\n";
     std::ofstream volume(directory / "volume.inc");
     volume << "GRID           1              0.      0.      0.\n"
-              "GRID,2,,1,0,0\nGRID,3,,0,1,0\nGRID,4,,0,0,+1\n"
-              "CTETRA,1,1,1,2,3,4\nPSOLID,1,1\nMATMAG,1,1\n";
+              "GRID,2,,1.,0.,0.\nGRID,3,,0.,1.,0.\nGRID,4,,0.,0.,+1.\n"
+              "CTETRA,1,1,1,2,3,4\nPSOLID,1,1\nMATMAG,1,1.\n";
   }
   auto detected = is_magnetic_deck(path);
   ASSERT_TRUE(std::holds_alternative<bool>(detected));
@@ -831,9 +857,9 @@ TEST(MagneticIO, IncludesFixedFieldsAndResultFieldValues) {
 TEST(MagneticIO, IndentedCaseControlLabelsKeepTheirTextAndCase) {
   // Case control is normally indented; the label must be cut after the '='
   // of the statement itself, whatever the leading whitespace.
-  const std::string bulk = "BEGIN BULK\nGRID,1,,0,0,0\nGRID,2,,1,0,0\n"
-                           "GRID,3,,0,1,0\nGRID,4,,0,0,1\nCTETRA,1,1,1,2,3,4\n"
-                           "PSOLID,1,1\nMATMAG,1,1\nMBC,1,0,UNIFORM,0,0,0.25\n"
+  const std::string bulk = "BEGIN BULK\nGRID,1,,0.,0.,0.\nGRID,2,,1.,0.,0.\n"
+                           "GRID,3,,0.,1.,0.\nGRID,4,,0.,0.,1.\nCTETRA,1,1,1,2,3,4\n"
+                           "PSOLID,1,1\nMATMAG,1,1.\nMBC,1,0,UNIFORM,0.,0.,0.25\n"
                            "ENDDATA\n";
   for (const std::string indent : {"", "  ", "\t", "        "}) {
     SCOPED_TRACE(indent.size());
@@ -962,12 +988,12 @@ TEST(MagneticForce, LoopTorqueApproachesMagneticMomentCrossUniformField) {
 }
 
 TEST(MagneticParser, LargeFieldsAndExecutiveWhitespacePreserveGeometry) {
-  std::string deck = "SOL\tMAGSTAT\nCEND\nBEGIN   BULK\nGRID,1,,0,0,0\n";
+  std::string deck = "SOL\tMAGSTAT\nCEND\nBEGIN   BULK\nGRID,1,,0.,0.,0.\n";
   deck += std::format("{:<8}{:>16}{:>16}{:>16}{:>16}\n", "GRID*", "2", "",
                       "1.25-1", "0.");
   deck += std::format("{:<8}{:>16}\n", "*", "0.");
-  deck += "GRID,3,,0,1,0\nGRID,4,,0,0,1\nCTETRA,1,1,1,2,3,4\nPSOLID,1,"
-          "1\nMATMAG,1,1\nENDDATA\n";
+  deck += "GRID,3,,0.,1.,0.\nGRID,4,,0.,0.,1.\nCTETRA,1,1,1,2,3,4\nPSOLID,1,"
+          "1\nMATMAG,1,1.\nENDDATA\n";
   auto parsed = parse_string(deck);
   ASSERT_TRUE(std::holds_alternative<Model>(parsed)) << error_of(parsed);
   auto mesh = make_mesh(std::get<Model>(parsed));
@@ -1037,7 +1063,7 @@ std::string two_pole_deck(bool planar, const std::string &frames,
     deck += "MAG2D,0,0.1\nPMAG2D,1,1\n";
   else
     deck += "PSOLID,1,1\n";
-  deck += "MATMAG,1,1\nMATMAG,2,1.05,,1.2\n" + frames +
+  deck += "MATMAG,1,1.\nMATMAG,2,1.05,,1.2\n" + frames +
           std::vformat(properties, std::make_format_args(property)) +
           mesh_cards(model) + "ENDDATA\n";
   return deck;
@@ -1050,20 +1076,20 @@ TEST(MagneticMaterial, RotorChildFramesMatchEquivalentBasicFramesIn2DAnd3D) {
   // Rotor frame 10 rotated by alpha about z; pole frames 11 and 12 are given
   // in rotor coordinates. Pole 2 uses the rotor's negative y axis.
   const std::string rotor = std::format(
-      "CORD2R,10,,0,0,0,0,0,1\n,{:.17g},{:.17g},0\n"
-      "CORD2R,11,10,0,0,0,0,0,1\n,{:.17g},{:.17g},0\n"
-      "CORD2R,12,10,0,0,0,0,0,1\n,1,0,0\n",
+      "CORD2R,10,,0.,0.,0.,0.,0.,1.\n,{:#.17g},{:#.17g},0.\n"
+      "CORD2R,11,10,0.,0.,0.,0.,0.,1.\n,{:#.17g},{:#.17g},0.\n"
+      "CORD2R,12,10,0.,0.,0.,0.,0.,1.\n,1.,0.,0.\n",
       cosine(alpha), sine(alpha), cosine(pole), sine(pole));
   const std::string chained = "{0},2,2,11,1\n{0},3,2,12,-2\n";
   // The same directions written once in basic: x axes along R(alpha+pole)x
   // and -R(alpha)y respectively.
   const std::string basic = std::format(
-      "CORD2R,21,,0,0,0,0,0,1\n,{:.17g},{:.17g},0\n"
-      "CORD2R,22,,0,0,0,0,0,1\n,{:.17g},{:.17g},0\n",
+      "CORD2R,21,,0.,0.,0.,0.,0.,1.\n,{:#.17g},{:#.17g},0.\n"
+      "CORD2R,22,,0.,0.,0.,0.,0.,1.\n,{:#.17g},{:#.17g},0.\n",
       cosine(alpha + pole), sine(alpha + pole), sine(alpha), -cosine(alpha));
   const std::string direct = "{0},2,2,21,1\n{0},3,2,22,1\n";
   // Reversing pole 2's frame by 180 degrees replaces the negative axis.
-  const std::string reversed = rotor + "CORD2R,13,10,0,0,0,0,0,1\n,-1,0,0\n";
+  const std::string reversed = rotor + "CORD2R,13,10,0.,0.,0.,0.,0.,1.\n,-1.,0.,0.\n";
   for (bool planar : {false, true}) {
     SCOPED_TRACE(planar);
     std::vector<Results> results;
@@ -1539,22 +1565,22 @@ TEST(MagneticPlanar, CylindricalRingMagnetizationMatchesAmpereSolutions) {
 
 TEST(MagneticParser, NativeSolidsPlanarWindingCardsAndUnsupportedGeometry) {
   const std::string grids =
-      "GRID,1,,0,0,0\nGRID,2,,1,0,0\nGRID,3,,1,1,0\nGRID,4,,0,1,0\n"
-      "GRID,5,,0,0,1\nGRID,6,,1,0,1\nGRID,7,,1,1,1\nGRID,8,,0,1,1\n";
+      "GRID,1,,0.,0.,0.\nGRID,2,,1.,0.,0.\nGRID,3,,1.,1.,0.\nGRID,4,,0.,1.,0.\n"
+      "GRID,5,,0.,0.,1.\nGRID,6,,1.,0.,1.\nGRID,7,,1.,1.,1.\nGRID,8,,0.,1.,1.\n";
   for (const std::string &cell :
        {"CHEXA,1,1,1,2,3,4,5,6,7,8\n", "CPENTA,1,1,1,2,3,5,6,7\n"}) {
     auto parsed = parse_string("SOL MAGSTAT\nCEND\nBEGIN BULK\n" + grids +
-                               cell + "PSOLID,1,1\nMATMAG,1,1\n");
+                               cell + "PSOLID,1,1\nMATMAG,1,1.\n");
     ASSERT_TRUE(std::holds_alternative<Model>(parsed)) << error_of(parsed);
     auto solved = solve(std::get<Model>(parsed));
     ASSERT_TRUE(std::holds_alternative<Results>(solved)) << error_of(solved);
   }
   std::string deck =
-      "SOL MAGSTAT\nCEND\nLOAD=1\nBEGIN BULK\nMAG2D,0,20\nPARAM,MAGLEN,.001\n" +
+      "SOL MAGSTAT\nCEND\nLOAD=1\nBEGIN BULK\nMAG2D,0,20.\nPARAM,MAGLEN,.001\n" +
       grids +
-      "CTRIA3,1,1,1,2,3\nCTRIA3,2,1,1,3,4\nPMAG2D,1,1\nMATMAG,1,1\n"
-      "ESET,1,1\nESET,2,2\nCOIL2D,10,1,20\nCOIL2D,11,2,-20\n"
-      "CIRCUIT,12,,10,1,11,1\nICIRC,1,12,3\nFSET,1,1,1,2\n";
+      "CTRIA3,1,1,1,2,3\nCTRIA3,2,1,1,3,4\nPMAG2D,1,1\nMATMAG,1,1.\n"
+      "ESET,1,1\nESET,2,2\nCOIL2D,10,1,20.\nCOIL2D,11,2,-20.\n"
+      "CIRCUIT,12,,10,1,11,1\nICIRC,1,12,3.\nFSET,1,1,1,2\n";
   auto parsed = parse_string(deck);
   ASSERT_TRUE(std::holds_alternative<Model>(parsed)) << error_of(parsed);
   const auto &m = std::get<Model>(parsed);
@@ -2200,11 +2226,11 @@ TEST(MagneticWarped, OpenWireTerminalsAndMaterialExclusion) {
 TEST(MagneticParser,
      WireMeshSelectsActualSourceTopologyAndRejectsInvalidValue) {
   const std::string prefix = "SOL MAGSTAT\nCEND\nBEGIN BULK\n";
-  const std::string body = R"(GRID,1,,0,0,0
-GRID,2,,1,0,0
-GRID,3,,0,1,0
-GRID,4,,0,0,1
-MATMAG,1,1
+  const std::string body = R"(GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,0.,1.,0.
+GRID,4,,0.,0.,1.
+MATMAG,1,1.
 PSOLID,1,1
 CTETRA,1,1,1,2,3,4
 MATCOND,2,5.8e7
@@ -2824,21 +2850,21 @@ TEST(MagneticParser, BHCurvesRejectNonpositiveTangentsAndMissingOrigin) {
   const std::string deck = R"(SOL MAGSTAT
 CEND
 BEGIN BULK
-GRID,1,,0,0,0
-GRID,2,,1,0,0
-GRID,3,,0,1,0
-GRID,4,,0,0,1
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,0.,1.,0.
+GRID,4,,0.,0.,1.
 CTETRA,1,1,1,2,3,4
 PSOLID,1,1
 MATMAG,1,,1
 )";
   for (const std::string points :
-       {"TABLEBH,1\n,0,0,ENDT\n",              // insufficient to define a slope
-        "TABLEBH,1\n,.1,0,1,100,ENDT\n",       // missing (0,0)
-        "TABLEBH,1\n,0,0,1,100,1,200,ENDT\n",  // duplicate B
-        "TABLEBH,1\n,0,0,1,100,.5,200,ENDT\n", // unsorted B
-        "TABLEBH,1\n,0,0,1,100,2,100,ENDT\n",  // zero tangent
-        "TABLEBH,1\n,0,0,1,100,2,50,ENDT\n"}) { // negative tangent
+       {"TABLEBH,1\n,0.,0.,ENDT\n",              // insufficient to define a slope
+        "TABLEBH,1\n,.1,0.,1.,100.,ENDT\n",       // missing (0,0)
+        "TABLEBH,1\n,0.,0.,1.,100.,1.,200.,ENDT\n",  // duplicate B
+        "TABLEBH,1\n,0.,0.,1.,100.,.5,200.,ENDT\n", // unsorted B
+        "TABLEBH,1\n,0.,0.,1.,100.,2.,100.,ENDT\n",  // zero tangent
+        "TABLEBH,1\n,0.,0.,1.,100.,2.,50.,ENDT\n"}) { // negative tangent
     SCOPED_TRACE(points);
     const auto parsed = parse_string(deck + points);
     ASSERT_TRUE(std::holds_alternative<Error>(parsed));
@@ -2846,8 +2872,8 @@ MATMAG,1,,1
   }
   // Positive differential permeability is required; the slopes themselves
   // need not increase monotonically for the constitutive tangent to be SPD.
-  const auto valid = parse_string(deck + "TABLEBH,1,LINEAR\n,0,0,1,100\n,2,"
-                                         "150,ENDT\n");
+  const auto valid = parse_string(deck + "TABLEBH,1,LINEAR\n,0.,0.,1.,100.\n,2.,"
+                                         "150.,ENDT\n");
   ASSERT_TRUE(std::holds_alternative<Model>(valid)) << error_of(valid);
   const auto &model = std::get<Model>(valid);
   const auto response = material_response(
@@ -2861,13 +2887,13 @@ TEST(MagneticParser, MagnetOrientationAndTablesAreExplicit) {
   const std::string head = R"(SOL MAGSTAT
 CEND
 BEGIN BULK
-GRID,1,,0,0,0
-GRID,2,,1,0,0
-GRID,3,,0,1,0
-GRID,4,,0,0,1
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,0.,1.,0.
+GRID,4,,0.,0.,1.
 CTETRA,1,1,1,2,3,4
-CORD2C,5,,0,0,0,0,0,1
-,1,0,0
+CORD2C,5,,0.,0.,0.,0.,0.,1.
+,1.,0.,0.
 )";
   auto parse = [&](const std::string &cards) {
     return parse_string(head + cards + "ENDDATA\n");
@@ -2899,8 +2925,8 @@ CORD2C,5,,0,0,0,0,0,1
   EXPECT_NE(error_of(parse(magnet + "PMAG,1,1,5,4\n")).find("AXIS"),
             std::string::npos);
   // An unmagnetized material ignores a missing frame.
-  EXPECT_TRUE(std::holds_alternative<Model>(parse("MATMAG,1,2\nPSOLID,1,1\n")));
-  EXPECT_NE(error_of(parse("MATMAG,1,1,1\nPSOLID,1,1\nTABLEBH,1\n,0,0,1,100,"
+  EXPECT_TRUE(std::holds_alternative<Model>(parse("MATMAG,1,2.\nPSOLID,1,1\n")));
+  EXPECT_NE(error_of(parse("MATMAG,1,1.,1\nPSOLID,1,1\nTABLEBH,1\n,0.,0.,1.,100.,"
                            "ENDT\n"))
                 .find("mutually exclusive"),
             std::string::npos);
@@ -2919,11 +2945,11 @@ CORD2C,5,,0,0,0,0,0,1
   EXPECT_EQ(std::get<Model>(table).bh_tables.at(1), expected);
   for (const auto &[cards, message] :
        std::vector<std::pair<std::string, std::string>>{
-           {"TABLEBH,1\n,0,0,1,100\n", "ending in ENDT"},
-           {"TABLEBH,1\n,0,0,1,ENDT\n", "ending in ENDT"},
-           {"TABLEBH,1\n,0,0,1,100,ENDT,2,200\n", "follows ENDT"},
-           {"TABLEBH,1,SPLINE\n,0,0,1,100,ENDT\n", "LINEAR"},
-           {"TABLEBH,1\n,0,0,1,100,ENDT\nTABLEBH,1\n,0,0,1,50,ENDT\n",
+           {"TABLEBH,1\n,0.,0.,1.,100.\n", "ending in ENDT"},
+           {"TABLEBH,1\n,0.,0.,1.,ENDT\n", "ending in ENDT"},
+           {"TABLEBH,1\n,0.,0.,1.,100.,ENDT,2.,200.\n", "follows ENDT"},
+           {"TABLEBH,1,SPLINE\n,0.,0.,1.,100.,ENDT\n", "LINEAR"},
+           {"TABLEBH,1\n,0.,0.,1.,100.,ENDT\nTABLEBH,1\n,0.,0.,1.,50.,ENDT\n",
             "duplicate id 1"}}) {
     SCOPED_TRACE(cards);
     EXPECT_NE(error_of(parse(steel + cards)).find(message), std::string::npos)
@@ -3359,11 +3385,11 @@ TEST(MagneticIO, ProbeAndForceFramesInTheReports) {
   {
     std::ofstream out(path);
     out << "SOL MAGSTAT\nCEND\nMAGBC=1\nBEGIN BULK\nPARAM,MAGLEN,.001\n"
-        << "CORD2C,5,,0,0,0,0,0,1\n,1,0,0\n"
-        << mesh_cards(box(2, 1000)) << "PSOLID,1,1\nMATMAG,1,1\n"
+        << "CORD2C,5,,0.,0.,0.,0.,0.,1.\n,1.,0.,0.\n"
+        << mesh_cards(box(2, 1000)) << "PSOLID,1,1\nMATMAG,1,1.\n"
         << "MBC,1,0,UNIFORM,.1,.2,.3\n"
-        << std::format("MPROBE,1,5,{},{},100.,5\n", r, theta)
-        << std::format("MPROBE,2,0,{},{},100.\n", r * std::cos(theta * degree),
+        << std::format("MPROBE,1,5,{:#},{:#},100.,5\n", r, theta)
+        << std::format("MPROBE,2,0,{:#},{:#},100.\n", r * std::cos(theta * degree),
                        r * std::sin(theta * degree))
         << "ENDDATA\n";
   }
@@ -3401,7 +3427,7 @@ TEST(MagneticIO, ProbeAndForceFramesInTheReports) {
 
 TEST(MagneticParser, CutForceAndProbeCardsParseAndValidate) {
   const std::string head = "SOL MAGSTAT\nCEND\nBEGIN BULK\nPSOLID,1,1\n"
-                           "MATMAG,1,1\nCORD2R,9,,0,0,0,0,1,0\n,1,0,0\n"
+                           "MATMAG,1,1.\nCORD2R,9,,0.,0.,0.,0.,1.,0.\n,1.,0.,0.\n"
                            "ESET,1,PROP,1\nFSET,2,1,1,2,3\n" +
                            mesh_cards(box(1));
   auto parse = [&](const std::string &cards) {
@@ -3433,7 +3459,7 @@ TEST(MagneticParser, CutForceAndProbeCardsParseAndValidate) {
            {"MFORCE,1,FACES,7\n", "undefined FSET 7"},
            {"MFORCE,1,BODY,1,0,0\n", "LAYER must be"},
            {"COIL,5,1,12.,CUT,4\n", "CUT requires"},
-           {"COIL,5,1,12.,CUT,9\nCORD2C,4,,0,0,0,0,0,1\n,1,0,0\n"
+           {"COIL,5,1,12.,CUT,9\nCORD2C,4,,0.,0.,0.,0.,0.,1.\n,1.,0.,0.\n"
             "COIL,6,1,1.,CUT,4\n",
             "CUT requires"}}) {
     SCOPED_TRACE(cards);
@@ -3445,7 +3471,7 @@ TEST(MagneticParser, CutForceAndProbeCardsParseAndValidate) {
 TEST(MagneticParser, FieldOutputRejectsUndefinedElementsBeforeSolving) {
   const auto m = planar_box(4);
   const std::string bulk =
-      "BEGIN BULK\nMAG2D,0,.1\nPMAG2D,1,1\nMATMAG,1,1\n" + mesh_cards(m) +
+      "BEGIN BULK\nMAG2D,0,.1\nPMAG2D,1,1\nMATMAG,1,1.\n" + mesh_cards(m) +
       "ESET,99,1,9999\nENDDATA\n";
   // Selecting a set with a bad element must fail during parsing, whether
   // inherited globally or selected by a subcase. An unused set is harmless.
@@ -3482,11 +3508,11 @@ TEST(MagneticIO, OutputRequestsSelectFieldSourceAndProbeFiles) {
   auto write = [&](const std::string &case_control) {
     std::ofstream out(path);
     out << "SOL MAGSTAT\nCEND\n"
-        << case_control << "BEGIN BULK\nMAG2D,0,.1\nPMAG2D,1,1\nMATMAG,1,1\n"
+        << case_control << "BEGIN BULK\nMAG2D,0,.1\nPMAG2D,1,1\nMATMAG,1,1.\n"
         << mesh_cards(mesh)
-        << "ESET,1,6\nESET,2,7\nESET,3,1,THRU,4\nCOIL2D,11,1,10\n"
-           "COIL2D,12,2,-10\nCIRCUIT,1,,11,1,12,1\nICIRC,1,1,2.\n"
-           "MPROBE,1,0,.1,.1,0\nENDDATA\n";
+        << "ESET,1,6\nESET,2,7\nESET,3,1,THRU,4\nCOIL2D,11,1,10.\n"
+           "COIL2D,12,2,-10.\nCIRCUIT,1,,11,1,12,1\nICIRC,1,1,2.\n"
+           "MPROBE,1,0,.1,.1,0.\nENDDATA\n";
   };
   auto run = [&]() -> Status {
     auto parsed = parse_file(path);

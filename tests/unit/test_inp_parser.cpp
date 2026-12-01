@@ -41,6 +41,21 @@ TEST(InpParser, NodeParsing) {
     }
 }
 
+TEST(InpParser, RealsMayOmitTheDecimalPoint) {
+    // Unlike a Nastran deck, an .inp file may write a real as an integer or
+    // with an exponent and no point.
+    const std::string inp = R"(
+*NODE
+1, 0, 2, -3
+2, 1E3, 1.5, 2E-1
+)";
+    Model m = InpParser::parse_string(inp);
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId{1}).position.y, 2.0);
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId{1}).position.z, -3.0);
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId{2}).position.x, 1000.0);
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId{2}).position.z, 0.2);
+}
+
 // ── Element parsing per type ─────────────────────────────────────────────────
 
 TEST(InpParser, ElementC3D8) {

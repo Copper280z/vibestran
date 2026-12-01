@@ -2,11 +2,12 @@
 
 Two styles:
 
-- free field (comma separated): ``num`` formats a real, ``free_card`` writes a card
-  whose fields run over continuation lines;
+- free field (comma separated): ``real`` and ``num`` format a real, ``free_card``
+  writes a card whose fields run over continuation lines;
 - small field (8-character columns): ``real8`` formats a real into one field and
   ``SmallFieldDeck`` collects cards, hands out IDs and writes the deck.
 """
+import math
 import re
 from pathlib import Path
 
@@ -21,9 +22,28 @@ def parse_real(text):
     return float(m.group(1) + "e" + m.group(2)) if m else float(text)
 
 
+def with_point(text):
+    """A formatted real with the decimal point Nastran requires added if it is
+    missing: '2' is '2.' and '1e-05' is '1.e-05'. Nastran reads a field
+    without one as an integer, and vibestran rejects that in a real field."""
+    if "." in text or not any(c.isdigit() for c in text):
+        return text
+    mantissa, e, exponent = text.partition("e")
+    return f"{mantissa}.{e}{exponent}"
+
+
+def real(v, digits=17):
+    """A real for a free-field card, to `digits` significant digits (17, the
+    default, round-trips a double), always with a decimal point."""
+    v = float(v)
+    if not math.isfinite(v):
+        raise ValueError(f"{v} is not a finite real")
+    return with_point(f"{v:.{digits}g}")
+
+
 def num(v):
     """A real for a free-field card, to 12 significant digits."""
-    return f"{v:.12g}"
+    return real(v, 12)
 
 
 def chunks(values, size):
@@ -57,14 +77,12 @@ def _short_exponent(text):
 def real8(v):
     """A number in one 8-character small field, right-justified.
 
-    A float always keeps a decimal point or an exponent (200.0 is '200.', not
-    '200'), since Nastran reads a field without either as an integer."""
+    A float always keeps a decimal point (200.0 is '200.' and 1e-05 is
+    '1.e-05'), since Nastran reads a field without one as an integer."""
     if isinstance(v, int):
         return str(v).rjust(8)
     for digits in range(6, 0, -1):
-        s = f"{v:.{digits}g}"
-        if "." not in s and "e" not in s and "E" not in s:
-            s += "."
+        s = with_point(f"{v:.{digits}g}")
         if len(s) <= 8:
             return s.rjust(8)
     s = _short_exponent(f"{v:.3E}")

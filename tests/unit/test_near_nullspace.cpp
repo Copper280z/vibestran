@@ -197,7 +197,7 @@ std::string rod_lattice(int n) {
     for (int k = 0; k <= n; ++k)
         for (int j = 0; j <= n; ++j)
             for (int i = 0; i <= n; ++i) {
-                out << std::format("GRID,{},,{},{},{}\n", grid(i, j, k), double(i), double(j), double(k));
+                out << std::format("GRID,{},,{:#},{:#},{:#}\n", grid(i, j, k), double(i), double(j), double(k));
                 if (i == 0)
                     out << "SPC1,1,123," << grid(i, j, k) << "\n";
                 for (const auto& [a, b, c] : {std::tuple(1, 0, 0), std::tuple(0, 1, 0), std::tuple(0, 0, 1),
@@ -446,7 +446,7 @@ std::string rectangle_sheet(int m, Reversed reversed) {
     const auto grid = [m](int i, int j) { return 1 + i + (m + 1) * j; };
     for (int j = 0; j <= m; ++j)
         for (int i = 0; i <= m; ++i)
-            out << std::format("GRID,{},,{},{},0.\n", grid(i, j), double(i) / m, double(j) / m);
+            out << std::format("GRID,{},,{:#},{:#},0.\n", grid(i, j), double(i) / m, double(j) / m);
     int eid = 1;
     for (int j = 0; j < m; ++j)
         for (int i = 0; i < m; ++i)
@@ -589,7 +589,7 @@ TEST(DrillingModes, TheAxisFollowsACurvedShell) {
     for (int j = 0; j <= along; ++j)
         for (int i = 0; i <= around; ++i) {
             theta.push_back(0.5 * std::numbers::pi * i / around);
-            deck << std::format("GRID,{},,{:.12f},{:.12f},{}\n", grid(i, j), std::cos(theta.back()), std::sin(theta.back()), 0.2 * j);
+            deck << std::format("GRID,{},,{:.12f},{:.12f},{:#}\n", grid(i, j), std::cos(theta.back()), std::sin(theta.back()), 0.2 * j);
         }
     int eid = 1;
     for (int j = 0; j < along; ++j)

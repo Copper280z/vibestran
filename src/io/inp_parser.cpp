@@ -57,7 +57,7 @@ static int inp_int(const KeywordBlock& block, const std::string& text) {
                                  block.keyword, block.line_num, text));
 }
 static double inp_real(const KeywordBlock& block, const std::string& text) {
-    if (const auto value = parse_real(text))
+    if (const auto value = parse_real_or_integer(text))
         return *value;
     throw ParseError(std::format("*{} data after line {}: '{}' is not a real number",
                                  block.keyword, block.line_num, text));

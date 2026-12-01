@@ -40,23 +40,28 @@ inline std::string_view trim_blanks(std::string_view text) {
   return value;
 }
 
-/// A finite real field in any Nastran form: 1.5E+3, 1.5D+3, 1.5+3 (implicit
-/// exponent), .5, 5., or an integer such as 12. "1.5abc", "inf" and an
-/// out-of-range exponent are nullopt.
-[[nodiscard]] inline std::optional<double> parse_real(std::string_view text) {
-  text = detail::trim_blanks(text);
+namespace detail {
+/// A finite real with an optional exponent in any Nastran form (E, D or an
+/// implicit exponent introduced by the sign after the mantissa). With
+/// `require_point`, the mantissa must contain a decimal point.
+inline std::optional<double> parse_real_text(std::string_view text,
+                                             const bool require_point) {
+  text = trim_blanks(text);
   if (!text.empty() && text.front() == '+')
     text.remove_prefix(1);
   if (text.empty() || text.front() == '+')
     return std::nullopt;
   std::string clean(text);
   bool exponent = false;
+  bool point = false;
   for (size_t i = 0; i < clean.size(); ++i) {
     char &c = clean[i];
     if (c == 'D' || c == 'd' || c == 'e')
       c = 'E';
     if (c == 'E') {
       exponent = true;
+    } else if (!exponent && c == '.') {
+      point = true;
     } else if (!exponent && i > 0 && (c == '+' || c == '-')) {
       // Implicit exponent: the first sign after the mantissa starts it.
       clean.insert(i, 1, 'E');
@@ -64,6 +69,8 @@ inline std::string_view trim_blanks(std::string_view text) {
       ++i;
     }
   }
+  if (require_point && !point)
+    return std::nullopt;
   double value = 0;
   const auto [end, error] =
       std::from_chars(clean.data(), clean.data() + clean.size(), value);
@@ -71,6 +78,26 @@ inline std::string_view trim_blanks(std::string_view text) {
       !std::isfinite(value))
     return std::nullopt;
   return value;
+}
+} // namespace detail
+
+/// A finite Nastran real field: a mantissa with a decimal point and an
+/// optional exponent in any Nastran form: 1.5E+3, 1.5D+3, 1.5+3 (implicit
+/// exponent), .5 or 5. Nastran requires the decimal point, so "12" and "1E3"
+/// are nullopt, as are "1.5abc", "inf" and an out-of-range exponent. An
+/// integer in a real field is a deck error, and a field that may hold either
+/// type (CBAR X1 or G0, RBE3 weight or grid) is read as real only when this
+/// succeeds.
+[[nodiscard]] inline std::optional<double> parse_real(std::string_view text) {
+  return detail::parse_real_text(text, true);
+}
+
+/// A finite real in a format that, unlike Nastran, allows the mantissa to
+/// omit the decimal point (Abaqus .inp): everything parse_real accepts, plus
+/// forms such as "12" and "1E3".
+[[nodiscard]] inline std::optional<double>
+parse_real_or_integer(std::string_view text) {
+  return detail::parse_real_text(text, false);
 }
 
 } // namespace vibestran

@@ -22,6 +22,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 from common.runs import add_vibestran_argument  # noqa: E402
 from magnetic.motor_example import (MAGNET_IN, MAGNET_OUT, POLE_PAIRS, SLOTS,  # noqa: E402
                                     build_mesh, write_deck)
@@ -120,8 +121,8 @@ def main():
             maximum_dt = math.nextafter(60 / abs(rpm) / count, math.inf)
             deck.write_text("\n".join([
                 "SOL MAGTRANS", "CEND", "SUBCASE 1", "  MOTION = 2", "  TSTEP = 1", "  " + sample,
-                "BEGIN BULK", *bulk, "MOTION,2,20,0,ROTATE,0.", f",{rpm:.17g}",
-                f"TSTEP,1,{maximum_dt:.17g},{args.max_cycles}", f"MATCOND,3,{args.sigma:.17g}",
+                "BEGIN BULK", *bulk, "MOTION,2,20,0,ROTATE,0.", f",{real(rpm)}",
+                f"TSTEP,1,{real(maximum_dt)},{args.max_cycles}", f"MATCOND,3,{real(args.sigma)}",
                 "ENDDATA", "",
             ]))
             print(f"Solving at {rpm:g} rpm", flush=True)

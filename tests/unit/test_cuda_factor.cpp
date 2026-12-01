@@ -365,13 +365,14 @@ namespace {
 // in the middle and two opposite winding slots in series.
 std::string planar_winding_deck(int n, double amps) {
     std::ostringstream d;
+    d << std::showpoint; // Nastran reals need a decimal point
     d << "SOL MAGSTAT\nCEND\nLOAD=1\nBEGIN BULK\nMAG2D,0,0.02\n"
-      << "MATMAG,1,1\nPMAG2D,1,1\nMATMAG,2,,1\nPMAG2D,2,2\n"
-      << "TABLEBH,1\n,0,0,.1,100,.3,2000,1,100000,ENDT\n";
+      << "MATMAG,1,1.\nPMAG2D,1,1\nMATMAG,2,,1\nPMAG2D,2,2\n"
+      << "TABLEBH,1\n,0.,0.,.1,100.,.3,2000.,1.,100000.,ENDT\n";
     for (int j = 0; j <= n; ++j)
         for (int i = 0; i <= n; ++i)
             d << "GRID," << j * (n + 1) + i + 1 << ",," << -1.0 + 2.0 * i / n << ","
-              << -1.0 + 2.0 * j / n << ",0\n";
+              << -1.0 + 2.0 * j / n << ",0.\n";
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i) {
             const int a = j * (n + 1) + i + 1;
@@ -384,7 +385,7 @@ std::string planar_winding_deck(int n, double amps) {
         d << "ESET,1," << j * n + (n / 2 - 2) + 1 << "\n";
         d << "ESET,2," << j * n + (n / 2 + 1) + 1 << "\n";
     }
-    d << "COIL2D,11,1,100\nCOIL2D,12,2,-100\nCIRCUIT,1,,11,1,12,1\n"
+    d << "COIL2D,11,1,100.\nCOIL2D,12,2,-100.\nCIRCUIT,1,,11,1,12,1\n"
       << "ICIRC,1,1," << amps << "\nENDDATA\n";
     return d.str();
 }

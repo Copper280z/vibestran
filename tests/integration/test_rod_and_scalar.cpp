@@ -288,6 +288,7 @@ TEST(CRodStatics, CdFramesTakeTheSameLoad) {
     // along the rod is F L / EA with nothing else.
     const double F = 500.0, L = 20.0, c = std::cos(std::numbers::pi / 6.0), s = 0.5;
     std::ostringstream deck;
+    deck << std::showpoint; // Nastran reals need a decimal point
     deck << std::setprecision(17);
     deck << "CORD2R,5,,0.,0.,0.,0.,0.,1.,\n," << c << "," << s << ",0.\n"
          << "GRID,1,,0.,0.,0.\nGRID,2,," << L * c << "," << L * s << ",0.,5\n"
@@ -420,6 +421,7 @@ TEST(CRodModal, AxialAndTorsionalModesConvergeToTheContinuum) {
     const int n = 40;
     const double L = 100.0;
     std::ostringstream deck;
+    deck << std::showpoint; // Nastran reals need a decimal point
     deck << "SOL 103\nCEND\nSPC = 1\nMETHOD = 1\nBEGIN BULK\nEIGRL,1,,,4\n"
          << "MAT1,1,1.0E7,4.0E6,0.25,0.1\nPROD,1,1,2.0,1.5\n";
     for (int i = 0; i <= n; ++i)

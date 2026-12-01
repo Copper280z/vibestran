@@ -155,7 +155,7 @@ inline std::string deck(const Machine &g, const Geometry &geo) {
                     "PMAG2D,1,1\n" +
                     g.gap + g.cards;
   for (const auto &[id, x] : geo.grids)
-    out += std::format("GRID,{},,{:.17g},{:.17g},{:.17g}\n", id, x.x(), x.y(), x.z());
+    out += std::format("GRID,{},,{:#.17g},{:#.17g},{:#.17g}\n", id, x.x(), x.y(), x.z());
   for (const auto &e : geo.elements) {
     out += std::format("{},{},{}", e.nodes.size() == 3 ? "CTRIA3" : "CQUAD4", e.id,
                        e.property);
@@ -199,8 +199,8 @@ inline std::vector<std::string> gap_rows(const Results &r) {
 // B = (Br/2)(1 - a^2/R^2) inside, and A = D (r - R^2/r) sin(theta),
 // D = -Br a^2 / (2 R^2), outside.
 inline std::string magnetized_rotor(double br, double angle = 0) {
-  return std::format("CORD2R,1,,0.,0.,0.,0.,0.,1.\n,{:.17g},{:.17g},0.\n"
-                     "MATMAG,2,1.,,{:.17g}\nPMAG2D,2,2,1,1\n",
+  return std::format("CORD2R,1,,0.,0.,0.,0.,0.,1.\n,{:#.17g},{:#.17g},0.\n"
+                     "MATMAG,2,1.,,{:#.17g}\nPMAG2D,2,2,1,1\n",
                      std::cos(angle), std::sin(angle), br);
 }
 inline Vector magnet_field_outside(const Machine &g, double br, const Vector &x) {

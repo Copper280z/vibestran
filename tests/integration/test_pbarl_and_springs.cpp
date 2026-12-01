@@ -248,7 +248,7 @@ TEST(PbarlSection, ShearFactorsGiveTheAreaOfTheWallsAlongTheLoad) {
     EXPECT_DOUBLE_EQ(section("BAR", "0.2,0.15").K2, 5.0 / 6.0);
     EXPECT_DOUBLE_EQ(section("ROD", "0.1").K1, 6.0 / 7.0);
     // A tube tends to the thick rod as the bore closes and to 1/2 as the wall thins.
-    EXPECT_NEAR(section("TUBE", "0.1,1e-6").K1, 6.0 / 7.0, 1e-6);
+    EXPECT_NEAR(section("TUBE", "0.1,1.e-6").K1, 6.0 / 7.0, 1e-6);
     EXPECT_NEAR(section("TUBE", "0.1,0.09999").K2, 0.5, 1e-3);
 
     const PBarL chan = section("CHAN", "0.13,0.21,0.017,0.011");
@@ -420,7 +420,7 @@ TEST(CelasRecovery, F06ListsFiveToARowInTheParserColumns) {
     // stress 10 i.
     std::string bulk = "GRID,1,,0.,0.,0.,,23456\nFORCE,1,1,,28.,1.,0.,0.\n";
     for (int i = 1; i <= 7; ++i)
-        bulk += std::format("CELAS2,{},{}.,1,1,,,,10.\n", i, i);
+        bulk += std::format("CELAS2,{},{:#}.,1,1,,,,10.\n", i, i);
     Model model = BdfParser::parse_string(spring_deck(bulk));
     std::ostringstream out;
     F06Writer::write(solve_all(model), model, out);

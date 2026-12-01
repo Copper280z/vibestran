@@ -198,28 +198,28 @@ TEST_F(MagneticCli, TransientRejectsStaticMotionControlsAndReportsUnsettledRuns)
 TEST_F(MagneticCli, HarmonicSolidElectrodesWriteComplexCurrentAndMeanLoss) {
   const auto file = solve("terminals", R"(SOL MAGHARM
 CEND
-FREQUENCY = 60
+FREQUENCY = 60.
 VOLTAGE = 1
 BEGIN BULK
-GRID,1,,0,0,0
-GRID,2,,1,0,0
-GRID,3,,1,1,0
-GRID,4,,0,1,0
-GRID,5,,0,0,1
-GRID,6,,1,0,1
-GRID,7,,1,1,1
-GRID,8,,0,1,1
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,1.,1.,0.
+GRID,4,,0.,1.,0.
+GRID,5,,0.,0.,1.
+GRID,6,,1.,0.,1.
+GRID,7,,1.,1.,1.
+GRID,8,,0.,1.,1.
 CHEXA,1,1,1,2,3,4,5,6
 ,7,8
 PSOLID,1,1
-MATMAG,1,1
-MATCOND,1,5
+MATMAG,1,1.
+MATCOND,1,5.
 FSET,1,1,1,4,8,5
 FSET,2,1,2,3,7,6
 MTERM,1,1
 MTERM,2,2
-VTERM,1,1,1,2
-VTERM,1,2,0,0
+VTERM,1,1,1.,2.
+VTERM,1,2,0.,0.
 ENDDATA
 )");
   ASSERT_EQ(exit_code, 0) << log;
@@ -268,11 +268,11 @@ TEST_F(MagneticCli, NativeAndWarpedSolidsReproduceUniformFields) {
         const std::vector<double> p =
             element == "hex" ? std::vector<double>{x, y, z + .2 * x * y}
                              : std::vector<double>{x + .2 * y * z, y, z};
-        line = std::format("{},{},{},{:.16g},{:.16g},{:.16g}", parts[0],
+        line = std::format("{},{},{},{:#.16g},{:#.16g},{:#.16g}", parts[0],
                            parts[1], parts[2], p[0], p[1], p[2]);
         moved += x * y != 0 || y * z != 0;
       } else if (line.starts_with("MBC,")) {
-        line = std::format("MBC,1,0,UNIFORM,{},{},{}", field[0], field[1],
+        line = std::format("MBC,1,0,UNIFORM,{:#},{:#},{:#}", field[0], field[1],
                            field[2]);
       }
       warped += line + "\n";
@@ -321,7 +321,7 @@ TEST_F(MagneticCli, PlanarElementsCarryDimensionDepthAndPotential) {
 
 TEST_F(MagneticCli, ExitCodesAreThoseOfTheStructuralSolutions) {
   const auto steel = replace_all(generate("magnetic_3d.py", "uniform --n 3 --extent 2 --element hex"),
-                                 "MATMAG,1,1", "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
+                                 "MATMAG,1,1.", "MATMAG,1,,1\nTABLEBH,1\n,0.,0.,.1,100.,.2,2000.,ENDT");
   solve("converges", steel);
   EXPECT_EQ(exit_code, 0);
   EXPECT_EQ(read(directory() / "converges.F06").find("FATAL"), std::string::npos);
@@ -354,8 +354,8 @@ TEST_F(MagneticCli, NonlinearSteelMatchesTheIntegratedBHCurve) {
                                   "uniform --n 4 --element quad --depth .02")
                        : generate("magnetic_3d.py",
                                   "uniform --n 3 --extent 2 --element hex");
-    text = replace_all(text, "MATMAG,1,1",
-                       "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
+    text = replace_all(text, "MATMAG,1,1.",
+                       "MATMAG,1,,1\nTABLEBH,1\n,0.,0.,.1,100.,.2,2000.,ENDT");
     const auto file = solve(planar ? "nonlinear2d" : "nonlinear3d", text);
     EXPECT_EQ(h5_attribute(file, "/MAGSTAT/subcases/1", "bh_extrapolated"), 1);
     const std::vector<double> field =
@@ -380,8 +380,8 @@ TEST_F(MagneticCli, BackendOptionSelectsTheMagneticSolver) {
   // solves each one through the generic factor adapter and must reach the
   // same energy as the default direct solver.
   auto text = generate("magnetic_3d.py", "uniform --n 3 --extent 2");
-  text = replace_all(text, "MATMAG,1,1",
-                     "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
+  text = replace_all(text, "MATMAG,1,1.",
+                     "MATMAG,1,,1\nTABLEBH,1\n,0.,0.,.1,100.,.2,2000.,ENDT");
   const auto direct = solve("direct", text);
   // The direct backend's name depends on the platform (Accelerate, CHOLMOD).
   EXPECT_NE(log.find("Solver backend: "), std::string::npos) << log;

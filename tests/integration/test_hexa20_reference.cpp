@@ -272,11 +272,11 @@ TEST(Hexa20Reference, Pload4OnAQuadraticFaceGivesUniformStress) {
                     "BEGIN BULK\n";
   for (std::size_t a = 0; a < 20; ++a) {
     const auto &c = kHexa20Nodes[a];
-    bdf += std::format("GRID,{},,{},{},{}\n", a + 1, (c[0] + 1.0), 0.5 * (c[1] + 1.0),
+    bdf += std::format("GRID,{},,{:#},{:#},{:#}\n", a + 1, (c[0] + 1.0), 0.5 * (c[1] + 1.0),
                        1.5 * (c[2] + 1.0));
   }
   bdf += "CHEXA,1,1,1,2,3,4,5,6\n,7,8,9,10,11,12,13,14\n,15,16,17,18,19,20\n";
-  bdf += std::format("PSOLID,1,1\nMAT1,1,{},,{}\n", E, nu);
+  bdf += std::format("PSOLID,1,1\nMAT1,1,{:#},,{}\n", E, nu);
   bdf += "PLOAD4,1,1,100.,,,,5,7\n";
   bdf += "SPC1,1,3,1,2,3,4,9,10,11,12\nSPC1,1,1,1,4,12\nSPC1,1,2,1,2,9\nENDDATA\n";
   Model model = BdfParser::parse_string(bdf);

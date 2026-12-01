@@ -190,9 +190,9 @@ TEST(QualityThresholdsParsing, ParamsOverrideDefaults) {
     m.params["TAPER"]    = "0.3";
     m.params["MINANGLE"] = "5.0";
     m.params["MAXANGLE"] = "160.0";
-    m.params["DUPNODTOL"]= "1e-6";
+    m.params["DUPNODTOL"]= "1.e-6";
     m.params["AUTOMERGE"]= "0";
-    m.params["MAXRATIO"] = "1e5";
+    m.params["MAXRATIO"] = "1.e5";
     m.params["BAILOUT"]  = "-1";
 
     QualityThresholds t = build_thresholds(m);

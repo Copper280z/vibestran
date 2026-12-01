@@ -189,9 +189,9 @@ ENDDATA
 TEST(BdfParser, ParsesMat6WithThreeContinuations) {
     const std::string bdf = R"(
 BEGIN BULK
-MAT6,60,11,12,13,14,15,16,22,+M1
-+M1,23,24,25,26,33,34,35,36,+M2
-+M2,44,45,46,55,56,66,7.7,1.1,+M3
+MAT6,60,11.,12.,13.,14.,15.,16.,22.,+M1
++M1,23.,24.,25.,26.,33.,34.,35.,36.,+M2
++M2,44.,45.,46.,55.,56.,66.,7.7,1.1,+M3
 +M3,1.2,1.3,1.4,1.5,1.6,25.0,0.04
 ENDDATA
 )";
@@ -1750,6 +1750,108 @@ ENDDATA
 )").empty());
 }
 
+TEST(BdfParser, IntegerInARealFieldIsAnErrorThatShowsTheFix) {
+    // Nastran requires the decimal point in a real; "0" is an integer. The
+    // message names the line and the corrected field.
+    const std::string grid = parse_error_of("BEGIN BULK\nGRID,1,,0.,0,0.\nENDDATA\n");
+    EXPECT_NE(grid.find("Line 2"), std::string::npos) << grid;
+    EXPECT_NE(grid.find("'0' is not a real number"), std::string::npos) << grid;
+    EXPECT_NE(grid.find("as in '0.'"), std::string::npos) << grid;
+
+    // The point goes in the mantissa, before an exponent of either form.
+    const std::string e = parse_error_of("BEGIN BULK\nMAT1,1,2E11,,.3\nENDDATA\n");
+    EXPECT_NE(e.find("as in '2.E11'"), std::string::npos) << e;
+    const std::string implicit = parse_error_of("BEGIN BULK\nMAT1,1,2+11,,.3\nENDDATA\n");
+    EXPECT_NE(implicit.find("as in '2.+11'"), std::string::npos) << implicit;
+
+    // Optional real fields are held to the same rule, and so are the
+    // fixed-field and large-field formats.
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nMAT1,1,2.E11,,.3,7850\nENDDATA\n").empty());
+    EXPECT_NE(parse_error_of("BEGIN BULK\nGRID           1               0      0.      0.\nENDDATA\n")
+                  .find("'0' is not a real number"),
+              std::string::npos);
+    EXPECT_NE(parse_error_of("BEGIN BULK\n"
+                                "GRID*                  1                               0              0.\n"
+                                "*                     0.\n"
+                                "ENDDATA\n")
+                  .find("'0' is not a real number"),
+              std::string::npos);
+
+    // The same values with their points parse to the numbers intended.
+    const Model m = BdfParser::parse_string(
+        "BEGIN BULK\nGRID,1,,0.,2.+1,-3.-1\nMAT1,1,2.E11,,.3,7850.\nENDDATA\n");
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId(1)).position.y, 20.0);
+    EXPECT_DOUBLE_EQ(m.nodes.at(NodeId(1)).position.z, -0.3);
+    EXPECT_DOUBLE_EQ(m.materials.at(MaterialId(1)).rho, 7850.0);
+}
+
+TEST(BdfParser, NumericParamsHoldTheirNastranType) {
+    // WTMASS and EPZERO are reals and need their point; COUPMASS is an
+    // integer in Nastran, so 1 is valid and 1. is not.
+    const std::string wtmass = parse_error_of("BEGIN BULK\nPARAM,WTMASS,1\nENDDATA\n");
+    EXPECT_NE(wtmass.find("PARAM,WTMASS"), std::string::npos) << wtmass;
+    EXPECT_NE(wtmass.find("decimal point"), std::string::npos) << wtmass;
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nPARAM,EPZERO,0\nENDDATA\n").empty());
+    const std::string coupmass = parse_error_of("BEGIN BULK\nPARAM,COUPMASS,1.\nENDDATA\n");
+    EXPECT_NE(coupmass.find("is not an integer"), std::string::npos) << coupmass;
+
+    const Model lumped =
+        BdfParser::parse_string("BEGIN BULK\nPARAM,COUPMASS,-1\nPARAM,WTMASS,1.\nENDDATA\n");
+    EXPECT_TRUE(lumped.use_lumped_mass());
+    EXPECT_DOUBLE_EQ(*lumped.param_real("WTMASS"), 1.0);
+    EXPECT_FALSE(
+        BdfParser::parse_string("BEGIN BULK\nPARAM,COUPMASS,1\nENDDATA\n").use_lumped_mass());
+}
+
+TEST(BdfParser, Rbe3WeightGroupsAreSeparatedByRealWeights) {
+    // A weight is a real, which is what ends the previous group's grid list.
+    const Model m = BdfParser::parse_string(R"(BEGIN BULK
+RBE3,1,,10,123456,1.,123,1,2,+
++,2.5E0,12,3,4,.5,3,5
+ENDDATA
+)");
+    ASSERT_EQ(m.rbe3s.size(), 1u);
+    const auto &groups = m.rbe3s[0].weight_groups;
+    ASSERT_EQ(groups.size(), 3u);
+    EXPECT_DOUBLE_EQ(groups[0].weight, 1.0);
+    EXPECT_EQ(groups[0].component.mask, DofSet::from_int(123).mask);
+    EXPECT_EQ(groups[0].nodes, (std::vector<NodeId>{NodeId(1), NodeId(2)}));
+    EXPECT_DOUBLE_EQ(groups[1].weight, 2.5);
+    EXPECT_EQ(groups[1].component.mask, DofSet::from_int(12).mask);
+    EXPECT_EQ(groups[1].nodes, (std::vector<NodeId>{NodeId(3), NodeId(4)}));
+    EXPECT_DOUBLE_EQ(groups[2].weight, 0.5);
+    EXPECT_EQ(groups[2].nodes, (std::vector<NodeId>{NodeId(5)}));
+
+    // The UM keyword ends the weight groups: its grid/component pairs are
+    // not read as a weight group with weight 7.
+    const Model um = BdfParser::parse_string(
+        "BEGIN BULK\nRBE3,1,,10,123456,1.,123,1,2,+\n+,UM,7,123\nENDDATA\n");
+    ASSERT_EQ(um.rbe3s.size(), 1u);
+    EXPECT_EQ(um.rbe3s[0].weight_groups.size(), 1u);
+}
+
+TEST(BdfParser, Rbe3RejectsAWeightWithoutAPointAndMalformedGroups) {
+    // The first weight written as an integer used to be accepted as 1.0.
+    const std::string integer =
+        parse_error_of("BEGIN BULK\nRBE3,1,,10,123456,1,123,1,2\nENDDATA\n");
+    EXPECT_NE(integer.find("decimal point"), std::string::npos) << integer;
+    // Text where a weight or a grid belongs, a weight with no component set
+    // and a group with no grids were skipped or dropped; they are errors.
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE3,1,,10,123456,X,123,1\nENDDATA\n").empty());
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE3,1,,10,123456,1.,123,1,1E3\nENDDATA\n").empty());
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE3,1,,10,123456,1.\nENDDATA\n").empty());
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE3,1,,10,123456,1.,123\nENDDATA\n").empty());
+}
+
+TEST(BdfParser, Rbe2AlphaIsARealThatEndsTheGridList) {
+    const Model m =
+        BdfParser::parse_string("BEGIN BULK\nRBE2,5,10,123456,11,12,13,1.-5\nENDDATA\n");
+    ASSERT_EQ(m.rbe2s.size(), 1u);
+    EXPECT_EQ(m.rbe2s[0].gm, (std::vector<NodeId>{NodeId(11), NodeId(12), NodeId(13)}));
+    // Text in the grid list is an error, not a silent end of the list.
+    EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE2,5,10,123456,11,X\nENDDATA\n").empty());
+}
+
 TEST(BdfParser, CaseControlIdMustBeInteger) {
     const std::string msg = parse_error_of(R"(SOL 101
 CEND
@@ -1770,7 +1872,10 @@ TEST(Model, ParamAccessorsRejectMalformedProgrammaticValues) {
     m.params["BAILOUT"] = "  ";
     EXPECT_THROW((void)m.param_real("WTMASS"), SolverError);
     EXPECT_FALSE(m.param_integer("BAILOUT"));
-    EXPECT_FALSE(m.param_real("COUPMASS"));
-    m.params["COUPMASS"] = "-1.";
+    EXPECT_FALSE(m.param_integer("COUPMASS"));
+    m.params["COUPMASS"] = "-1";
     EXPECT_TRUE(m.use_lumped_mass());
+    // A real without its decimal point is refused like any malformed real.
+    m.params["WTMASS"] = "2";
+    EXPECT_THROW((void)m.param_real("WTMASS"), SolverError);
 }

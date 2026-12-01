@@ -8,7 +8,11 @@ planar_deck(), machine_deck() and transient_deck() return the same text for
 other scripts."""
 import argparse
 import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 
 
 def planar_deck(kind="winding", n=12, element="quad", depth=.02, angle=0., current=1.):
@@ -44,14 +48,14 @@ def planar_deck(kind="winding", n=12, element="quad", depth=.02, angle=0., curre
             else:
                 cells.append(q)
     lines = ["SOL MAGSTAT","CEND", "MAGBC=1" if kind == "uniform" else "LOAD=1", "BEGIN BULK",
-             f"MAG2D,0,{depth:.16g}","MATMAG,1,1","PMAG2D,1,1"]
+             f"MAG2D,0,{real(depth)}","MATMAG,1,1.","PMAG2D,1,1"]
     if motor:
         # Rotor frame 30 turns with the rotor; the magnets follow its x axis.
         lines += ["MATMAG,2,,1","PMAG2D,2,2",
-                  f"CORD2R,30,,0,0,0,0,0,1,{math.cos(radians):.16g},{math.sin(radians):.16g},0",
+                  f"CORD2R,30,,0.,0.,0.,0.,0.,1.,{real(math.cos(radians))},{real(math.sin(radians))},0.",
                   "MATMAG,3,1.05,,1.2","PMAG2D,3,3,30,1"]
-        lines += ["TABLEBH,1", ",0,0,1,200,1.5,1200", ",1.8,8000,2,50000,ENDT"]
-    for i,(x,y) in enumerate(nodes,1): lines.append(f"GRID,{i},,{x:.16g},{y:.16g},0")
+        lines += ["TABLEBH,1", ",0.,0.,1.,200.,1.5,1200.", ",1.8,8000.,2.,50000.,ENDT"]
+    for i,(x,y) in enumerate(nodes,1): lines.append(f"GRID,{i},,{real(x)},{real(y)},0.")
     inside, regions, edges = set(), {}, {}
     for eid,c in enumerate(cells,1):
         x,y = (sum(original[v-1][k] for v in c)/len(c) for k in (0,1))
@@ -70,14 +74,14 @@ def planar_deck(kind="winding", n=12, element="quad", depth=.02, angle=0., curre
         card = "CTRIA3" if len(c) == 3 else "CQUAD4"
         lines.append(f"{card},{eid},{material},"+",".join(map(str,c)))
         for a,b in zip(c,c[1:]+c[:1]): edges.setdefault(tuple(sorted((a,b))),[]).append((eid,a,b))
-    if kind == "uniform": lines.append("MBC,1,0,UNIFORM,.1,.2,0")
+    if kind == "uniform": lines.append("MBC,1,0,UNIFORM,.1,.2,0.")
     else:
         if set(regions) != {1,2}: return None
         # Forward and return legs are sources 11 and 12 of circuit 1.
         for region,ids in regions.items():
             for eid in ids: lines.append(f"ESET,{region},{eid}")
-            lines.append(f"COIL2D,{10+region},{region},{100 if region == 1 else -100}")
-        lines += ["CIRCUIT,1,,11,1,12,1", f"ICIRC,1,1,{current:.16g}"]
+            lines.append(f"COIL2D,{10+region},{region},{100. if region == 1 else -100.}")
+        lines += ["CIRCUIT,1,,11,1,12,1", f"ICIRC,1,1,{real(current)}"]
     if motor:
         for adjacent in edges.values():
             selected = [e for e in adjacent if e[0] in inside]
@@ -85,8 +89,8 @@ def planar_deck(kind="winding", n=12, element="quad", depth=.02, angle=0., curre
                 eid,a,b = selected[0]
                 lines.append(f"FSET,1,{eid},{a},{b}")
         lines.append("MFORCE,1,FACES,1,0")
-        lines.append("MPROBE,1,0,.006,.001,0")
-    else: lines.append("MPROBE,1,0,0,0,0")
+        lines.append("MPROBE,1,0,.006,.001,0.")
+    else: lines.append("MPROBE,1,0,0.,0.,0.")
     return "\n".join(lines+["ENDDATA",""])
 
 
@@ -96,8 +100,8 @@ def machine_deck(case_control, bulk="", rotor_div=24, stator_div=36, *, open_cir
     are added as given, e.g. MOTION subcases and MOTION cards."""
     r1, r2, outer = .02, .021, .04
     lines = ["SOL MAGSTAT", "CEND", *case_control, "BEGIN BULK", "MAG2D,0,.05",
-             "MATMAG,1,1", "PMAG2D,1,1", "MATMAG,2,500.", "PMAG2D,2,2",
-             "CORD2R,30,,0,0,0,0,0,1,1,0,0", "MATMAG,3,1.05,,1.2", "PMAG2D,3,3,30,1",
+             "MATMAG,1,1.", "PMAG2D,1,1", "MATMAG,2,500.", "PMAG2D,2,2",
+             "CORD2R,30,,0.,0.,0.,0.,0.,1.,1.,0.,0.", "MATMAG,3,1.05,,1.2", "PMAG2D,3,3,30,1",
              "PAIRGAP,9", "ESET,20,PROP,3", *bulk.splitlines()]
     grids, cells = [], []
     def ring(r, n):
@@ -133,14 +137,14 @@ def machine_deck(case_control, bulk="", rotor_div=24, stator_div=36, *, open_cir
             if slot:
                 slots[slot].append(len(cells))
         previous = current
-    lines += [f"GRID,{i},,{x:.16g},{y:.16g},0" for i, (x, y) in enumerate(grids, 1)]
+    lines += [f"GRID,{i},,{real(x)},{real(y)},0." for i, (x, y) in enumerate(grids, 1)]
     lines += [f"{'CTRIA3' if len(c) == 3 else 'CQUAD4'},{e},{p}," + ",".join(map(str, c))
               for e, (p, c) in enumerate(cells, 1)]
     if not open_circuit:
         for slot, ids in slots.items():
             lines += [f"ESET,{slot},{e}" for e in ids]
-        lines += ["COIL2D,11,1,40", "COIL2D,12,2,-40", "CIRCUIT,1,,11,1,12,1",
-                  "ICIRC,1,1,5.", "MPROBE,1,0,.0205,.001,0"]
+        lines += ["COIL2D,11,1,40.", "COIL2D,12,2,-40.", "CIRCUIT,1,,11,1,12,1",
+                  "ICIRC,1,1,5.", "MPROBE,1,0,.0205,.001,0."]
     return "\n".join(lines + ["ENDDATA", ""])
 
 

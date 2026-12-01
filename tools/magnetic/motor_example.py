@@ -27,6 +27,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 from common.runs import add_vibestran_argument, solve  # noqa: E402
 from magnetic import support  # noqa: E402  (selects matplotlib's Agg backend)
 import matplotlib.pyplot as plt  # noqa: E402
@@ -183,34 +184,34 @@ def write_deck(path, nodes, elements, *, cogging_samples=None):
         f"SUBCASE {1 if open_circuit else 3}",
         "  LABEL = COGGING", "  MOTION = 2", "  MSTEP = ALL", "  BFIELD = NONE", "  MPROBE = NONE",
         "BEGIN BULK",
-        f"MAG2D,0,{DEPTH}",
+        f"MAG2D,0,{real(DEPTH)}",
         "CORD2C,10,,0.,0.,0.,0.,0.,1.", ",1.,0.,0.",
         "MATMAG,1,1.", f"PMAG2D,{AIR},1", f"PMAG2D,{ROTOR_AIR},1",
         "MATMAG,2,,1", f"PMAG2D,{ROTOR_IRON},2", f"PMAG2D,{STATOR_IRON},2",
-        f"MATMAG,3,{MU_MAGNET},,{BR}",
+        f"MATMAG,3,{real(MU_MAGNET)},,{real(BR)}",
         f"PMAG2D,{MAGNET_OUT},3,10,1", f"PMAG2D,{MAGNET_IN},3,10,-1",
         f"PAIRGAP,{GAP}",
         *support.tablebh(1),
     ]
     lines.append(f"ESET,20,PROP,{ROTOR_IRON},{MAGNET_OUT},{MAGNET_IN},{ROTOR_AIR}")
     if open_circuit:
-        lines.append(f"MOTION,2,20,0,ROTATE,0.,{360 / cogging_samples:.17g},{cogging_samples}")
+        lines.append(f"MOTION,2,20,0,ROTATE,0.,{real(360 / cogging_samples)},{cogging_samples}")
     else:
         lines += [
-            f"MOTION,1,20,0,ROTATE,0.,{pitch / rated:.12g},{rated}", f",{SPEED}",
-            f"MOTION,2,20,0,ROTATE,0.,{cogging_period / cogging:.12g},{cogging}",
-            f"DRIVE,10,SINE,{POLE_PAIRS},{PEAK},0.", ",1,2,3",
-            f"DRIVE,11,SINE,{POLE_PAIRS},0.,0.", ",1,2,3",
+            f"MOTION,1,20,0,ROTATE,0.,{real(pitch / rated, 12)},{rated}", f",{real(SPEED)}",
+            f"MOTION,2,20,0,ROTATE,0.,{real(cogging_period / cogging, 12)},{cogging}",
+            f"DRIVE,10,SINE,{real(POLE_PAIRS)},{real(PEAK)},0.", ",1,2,3",
+            f"DRIVE,11,SINE,{real(POLE_PAIRS)},0.,0.", ",1,2,3",
         ]
         # Probes at mid-gap, fixed in space: the AGE gives the field there.
         middle = (R_MAGNET + R_BORE) / 2
         for k in range(GAP_PROBES):
             x, y = polar(middle, 2 * math.pi * k / GAP_PROBES)
-            lines.append(f"MPROBE,{k + 1},0,{x:.15g},{y:.15g},0.")
+            lines.append(f"MPROBE,{k + 1},0,{real(x, 15)},{real(y, 15)},0.")
     used = sorted({n for _, tri in elements for n in tri})
     for n in used:
         x, y = nodes[n]
-        lines.append(f"GRID,{n},,{x:.15g},{y:.15g},0.")
+        lines.append(f"GRID,{n},,{real(x, 15)},{real(y, 15)},0.")
     coils = {}
     for eid, (role, tri) in enumerate(elements, start=1):
         if role[0] == "coil":
@@ -227,7 +228,7 @@ def write_deck(path, nodes, elements, *, cogging_samples=None):
         lines.append(f"ESET,{100 + index}," + ",".join(map(str, eids)))
         # Positive coil current runs along the plane normal on the tooth's
         # counterclockwise side, making a field outward along the tooth.
-        lines.append(f"COIL2D,{100 + index},{100 + index},{side * polarity * TURNS}")
+        lines.append(f"COIL2D,{100 + index},{100 + index},{real(side * polarity * TURNS)}")
         members[phase].append(100 + index)
     for phase, ids in members.items():
         if ids:

@@ -70,6 +70,7 @@ TEST(ThermalSteady, CHexa8_1D_Conduction_LinearProfile) {
   // Unit cube; faces x=0 at T=100, x=1 at T=0.  k=50.
   // Analytic: T(x) = 100·(1−x); flux qx = -k·dT/dx = -k·(-100) = 5000.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -114,6 +115,7 @@ TEST(ThermalSteady, CHexa8_VolumetricSource_FixedEndTemps) {
   //   T_c = q_vol·L²/(8k) = 100·1/(80) = 1.25.
   const int NEL = 10;
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -164,6 +166,7 @@ TEST(ThermalSteady, ManyElementsWithASourceOnEachMatchTheAnalyticProfile) {
   const double k = 40.0, q = 3000.0, dx = 0.01, L = n * dx;
   const auto node = [](int i, int corner) { return 1 + 4 * i + corner; };
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\nCEND\nSUBCASE 1\nSPC=1\nLOAD=2\nTHERMAL=ALL\nBEGIN BULK\n"
       << "MAT4,1," << k << "\nPSOLID,1,1\n";
   for (int i = 0; i <= n; ++i) {
@@ -198,6 +201,7 @@ TEST(ThermalSteady, CQuad4_PlateInPlaneConduction) {
   // Element-local flux: qx = -k·dT/dx = 4000 W/m².
   const int NEL = 10;
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -235,6 +239,7 @@ TEST(ThermalSteady, CTria3_LinearFieldReproduction) {
   // Single CTRIA3 in XY-plane, k = 2, thickness = 0.5.
   // Prescribed T = x at every node → linear field, flux = -k·(1, 0) in local x.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -263,6 +268,7 @@ TEST(ThermalSteady, Qvect_DirectionalFluxOnCHBDY) {
   // PHBDY absorptivity is 0.25, so the effective flux is 250 W/m² and with
   // k=10, L=1 the top temperature should be 25.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -304,6 +310,7 @@ TEST(ThermalSteady, CoupledHeatToStaticsBar) {
   // For a uniformly heated, fully-constrained bar: σ = -E·α·ΔT (compression).
   // Use ΔT = 100 K, α = 1e-5, E = 200e9 → σ = -2e8 Pa.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -396,6 +403,7 @@ TEST(ThermalSteady, CHexa20_LinearFieldReproduction_Full) {
   // Full 20-node CHEXA, k=1, linear field T = x prescribed at every node.
   // Centroidal flux should be -k·(1,0,0) = (-1, 0, 0).
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -468,6 +476,8 @@ std::string build_cube_chexa20_quadratic_test(int axis, double q_vol, double k) 
   };
 
   std::ostringstream bdf;
+
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -533,6 +543,7 @@ TEST(ThermalSteady, CHexa20_TransitionWithMissingMidnodes) {
   // between corners, which still EXACTLY reproduces T = x.  Centroidal flux
   // should still be -k·(1,0,0) = (-1, 0, 0).
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -541,20 +552,20 @@ TEST(ThermalSteady, CHexa20_TransitionWithMissingMidnodes) {
       << "BEGIN BULK\n"
       << "MAT4,1,1.0\n"
       << "PSOLID,1,1\n"
-      << "GRID,1,,0,0,0\n"
-      << "GRID,2,,1,0,0\n"
-      << "GRID,3,,1,1,0\n"
-      << "GRID,4,,0,1,0\n"
-      << "GRID,5,,0,0,1\n"
-      << "GRID,6,,1,0,1\n"
-      << "GRID,7,,1,1,1\n"
-      << "GRID,8,,0,1,1\n"
+      << "GRID,1,,0.,0.,0.\n"
+      << "GRID,2,,1.,0.,0.\n"
+      << "GRID,3,,1.,1.,0.\n"
+      << "GRID,4,,0.,1.,0.\n"
+      << "GRID,5,,0.,0.,1.\n"
+      << "GRID,6,,1.,0.,1.\n"
+      << "GRID,7,,1.,1.,1.\n"
+      << "GRID,8,,0.,1.,1.\n"
       // Only the 4 bottom-face edge midnodes (9,10,11,12) present; all 8
       // others omitted (literal blanks below).
-      << "GRID,11,,0.5,0,0\n"
-      << "GRID,12,,1,0.5,0\n"
-      << "GRID,13,,0.5,1,0\n"
-      << "GRID,14,,0,0.5,0\n"
+      << "GRID,11,,0.5,0.,0.\n"
+      << "GRID,12,,1.,0.5,0.\n"
+      << "GRID,13,,0.5,1.,0.\n"
+      << "GRID,14,,0.,0.5,0.\n"
       // CHEXA20 with positional blanks for the absent midnodes 13..20.
       // The third continuation line provides slots G13..G20, all left blank
       // for this transition element.
@@ -582,6 +593,7 @@ TEST(ThermalSteady, CTetra10_TransitionWithMissingMidnodes) {
   // CTETRA with 4 corners + only the 3 midnodes on edges (1,2), (1,3), (1,4)
   // present (midnodes 5, 7, 8).  Linear field T = x reproduces exactly.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -617,6 +629,7 @@ TEST(ThermalSteady, CTetra4_LinearFieldReproduction) {
   // Unit tetrahedron with T_i = x_i prescribed (linear field along x).
   // Solver should reproduce that linear field — and centroidal flux = -k·(1,0,0).
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -651,6 +664,7 @@ namespace {
 std::string cube_deck(double k, std::string_view extra_bulk,
                       std::string_view extra_case = "") {
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -816,6 +830,7 @@ TEST(ThermalSteady, CPenta6_LinearFieldReproduction) {
   // field is exactly representable by P1 shape functions) and check the
   // centroidal flux = −k·(1,0,0) with k = 1.
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -847,6 +862,7 @@ TEST(ThermalSteady, CPenta6_StackedBar1DConduction) {
   // exactly and the three mid-plane nodes solve to 50.  Recovered flux:
   // q = −k·∇T = (0, 0, +100).
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"
@@ -928,6 +944,7 @@ TEST(ThermalSteady, OrphanGrid_IsConstrainedAndDoesNotPerturbSolve) {
 
 TEST(ThermalSteady, ChbdyGeometry_Area4AreaNormalAndPointAreaFactor) {
   std::ostringstream bdf;
+  bdf << std::showpoint; // Nastran reals need a decimal point
   bdf << "SOL 153\n"
       << "CEND\n"
       << "SUBCASE 1\n"

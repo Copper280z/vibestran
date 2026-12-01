@@ -50,7 +50,7 @@ TEST(Axisymmetric, UniformAxialFieldIsExact) {
     g.z = lines(-height / 2, {{.01, 3}, {height / 2, 4}});
     g.triangles = triangles;
     g.control = "MAGBC = 1\n";
-    g.cards = std::format("PMAG2D,1,1\nMATMAG,1,1.\nMBC,1,0,UNIFORM,0.,0.,{}\n"
+    g.cards = std::format("PMAG2D,1,1\nMATMAG,1,1.\nMBC,1,0,UNIFORM,0.,0.,{:#}\n"
                           "MPROBE,1,0,.013,0.,.004\nMPROBE,2,0,0.,0.,-.007\n",
                           b0);
     const auto r = solved(parsed(g));
@@ -89,8 +89,8 @@ TEST(Axisymmetric, IronTubeInAnAxialFieldConvergesAtSecondOrder) {
       g.triangles = triangles;
       g.property = [&](double rc, double) { return rc > a && rc < b ? 2 : 1; };
       g.control = "MAGBC = 1\n";
-      g.cards = std::format("PMAG2D,1,1\nMATMAG,1,1.\nPMAG2D,2,2\nMATMAG,2,{}\n"
-                            "MBC,1,0,UNIFORM,0.,0.,{}\nMBC,1,1,NORMAL\nMBC,1,2,NORMAL\n",
+      g.cards = std::format("PMAG2D,1,1\nMATMAG,1,1.\nPMAG2D,2,2\nMATMAG,2,{:#}\n"
+                            "MBC,1,0,UNIFORM,0.,0.,{:#}\nMBC,1,1,NORMAL\nMBC,1,2,NORMAL\n",
                             mur, b0);
       const auto r = solved(parsed(g));
       ASSERT_EQ(r.cases.size(), 1U);
@@ -133,8 +133,8 @@ TEST(Axisymmetric, ThickSolenoidInductanceConvergesToTheExactValue) {
     g.z = lines(0, {{height, 2}});
     g.property = [&](double rc, double) { return rc > a && rc < b ? 2 : 1; };
     g.control = "LOAD = 5\nMAGBC = 1\n";
-    g.cards = std::format("PMAG2D,1,1\nPMAG2D,2,1\nMATMAG,1,1.\nCOIL2D,7,102,{}\n"
-                          "ICIRC,5,7,{}\nMBC,1,0,ZERO\nMBC,1,1,NORMAL\nMBC,1,2,NORMAL\n",
+    g.cards = std::format("PMAG2D,1,1\nPMAG2D,2,1\nMATMAG,1,1.\nCOIL2D,7,102,{:#}\n"
+                          "ICIRC,5,7,{:#}\nMBC,1,0,ZERO\nMBC,1,1,NORMAL\nMBC,1,2,NORMAL\n",
                           turns, amps);
     const auto r = solved(parsed(g));
     ASSERT_EQ(r.cases.size(), 1U);
@@ -180,7 +180,7 @@ TEST(Axisymmetric, AxialForceIsTheDerivativeOfTheCoenergy) {
     };
     g.control = "LOAD = 5\nMAGBC = 1\n";
     g.cards = "PMAG2D,1,1\nPMAG2D,3,1\nMATMAG,1,1.\nPMAG2D,2,2\nMATMAG,2,800.\n"
-              "COIL2D,7,103,200\nICIRC,5,7,3.\nMBC,1,0,ZERO\nMFORCE,1,BODY,102,0,2\n";
+              "COIL2D,7,103,200.\nICIRC,5,7,3.\nMBC,1,0,ZERO\nMFORCE,1,BODY,102,0,2\n";
     auto m = parsed(g);
     if (shift == 0) {
       // A contour in the air around the ring, rows z0 - .002 and z0 + .004

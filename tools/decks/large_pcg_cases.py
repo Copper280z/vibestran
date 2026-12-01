@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 from decks.pcg_cases import thermal_deck  # noqa: E402
 
 
@@ -46,7 +47,7 @@ def main():
     # The validation motor's rated phase currents at rotor position zero:
     # peak 10 A, theta0 = 15 electrical degrees, three phases 120 deg apart.
     currents = [-10 * math.sin(math.radians(-15-120*k)) for k in range(3)]
-    kept += [f"ICIRC,1,{k+1},{current:.17g}" for k, current in enumerate(currents)]
+    kept += [f"ICIRC,1,{k+1},{real(current)}" for k, current in enumerate(currents)]
     motor = "\n".join(["SOL MAGSTAT", "CEND", "SUBCASE 1",
                         "LABEL = FULL RADIAL MOTOR RATED AT ZERO DEGREES",
                         "LOAD = 1", "BFIELD = ALL", "MPROBE = ALL", "BEGIN BULK",
@@ -57,7 +58,7 @@ def main():
     # this a three-dimensional conduction load, not only a linear end gradient.
     heated = [1+i+n*(j+n*k) for k in range(n) for j in range(n) for i in range(n)
               if all(.35 < (v+.5)/n < .65 for v in (i,j,k))]
-    heat = heat.replace("ENDDATA", "QVOL,2,1000,"+",".join(map(str, heated))+"\nENDDATA")
+    heat = heat.replace("ENDDATA", "QVOL,2,1000.,"+",".join(map(str, heated))+"\nENDDATA")
     decks = {"motor218k": motor, "thermal227k": heat}
     metadata = {"motor_source": str(args.motor),
                 "motor_source_sha256": hashlib.sha256(source.encode()).hexdigest(),

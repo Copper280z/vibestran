@@ -1,4 +1,5 @@
 #include "magnetic/model.hpp"
+#include "core/numbers.hpp"
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <charconv>
@@ -120,25 +121,18 @@ struct Reader {
       error = Error{where + ": invalid integer '" + s + "'"};
     return value;
   }
+  // A real follows the Nastran rule: it needs a decimal point, so "12" and
+  // "1E3" are errors, with the fix named.
   double real(size_t i, double fallback = 0) {
-    auto s = upper(get(i));
+    const auto s = get(i);
     if (s.empty())
       return fallback;
-    std::replace(s.begin(), s.end(), 'D', 'E');
-    if (s.find('E') == std::string::npos)
-      for (size_t j = 1; j < s.size(); ++j)
-        if (s[j] == '+' || s[j] == '-') {
-          s.insert(j, "E");
-          break;
-        }
-    if (s[0] == '+')
-      s.erase(0, 1);
-    double value = 0;
-    auto result = std::from_chars(s.data(), s.data() + s.size(), value);
-    if (result.ec != std::errc{} || result.ptr != s.data() + s.size() ||
-        !std::isfinite(value))
-      error = Error{where + ": invalid finite real '" + s + "'"};
-    return value;
+    if (const auto value = parse_real(s))
+      return *value;
+    error = Error{where + ": invalid finite real '" + s + "'" +
+                  (parse_real_or_integer(s) ? " (reals need a decimal point)"
+                                            : "")};
+    return 0;
   }
   Vector vector(size_t first) {
     const double x = real(first), y = real(first + 1), z = real(first + 2);

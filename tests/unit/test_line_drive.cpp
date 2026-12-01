@@ -31,7 +31,7 @@ struct Driven {
 };
 Axi driven(const Tube &t, const Travel &v, const Driven &d) {
   Axi g = travelling(t, v);
-  g.cards += std::format("DRIVE,10,{},{:.17g},{:.17g},{:.17g},{}\n,{}\n", d.wave, pitch,
+  g.cards += std::format("DRIVE,10,{},{:#.17g},{:#.17g},{:#.17g},{}\n,{}\n", d.wave, pitch,
                          d.peak, d.gamma, d.theta0, d.phases);
   g.control += "DRIVE = 10\n";
   return g;
@@ -78,7 +78,7 @@ TEST(LineDrive, EachPositionIsTheStaticDeckWithItsPhaseCurrents) {
       Axi g = tube(by_hand);
       g.control += "LOAD = 5\n";
       for (int i = 0; i < 3; ++i)
-        g.cards += std::format("ICIRC,5,{},{:.17g}\n", i + 1, currents[static_cast<size_t>(i)]);
+        g.cards += std::format("ICIRC,5,{},{:#.17g}\n", i + 1, currents[static_cast<size_t>(i)]);
       const auto s = only(g);
       const auto &m = c.steps[k];
       ASSERT_TRUE(m.drive.has_value());

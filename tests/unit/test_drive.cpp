@@ -77,7 +77,7 @@ std::string three_phase_deck(ThreePhase t) {
     winding += '\n';
   }
   for (int k = 0; k < 3; ++k)
-    winding += std::format("COIL2D,{},{},{:.17g}\nCOIL2D,{},{},{:.17g}\n"
+    winding += std::format("COIL2D,{},{},{:#.17g}\nCOIL2D,{},{},{:#.17g}\n"
                            "CIRCUIT,{},1,{},1,{},1\n",
                            11 + 2 * k, 1 + 2 * k, t.turns, 12 + 2 * k, 2 + 2 * k,
                            -t.turns, k + 1, 11 + 2 * k, 12 + 2 * k);
@@ -92,12 +92,12 @@ Model three_phase(const ThreePhase &t) {
   return std::holds_alternative<Model>(out) ? std::get<Model>(std::move(out)) : Model{};
 }
 std::string motion_card(double start, double step, int count, double speed = 0) {
-  return std::format("MOTION,1,20,0,ROTATE,{:.17g},{:.17g},{}{}\n", start, step, count,
-                     speed != 0 ? std::format("\n,{:.17g}", speed) : "");
+  return std::format("MOTION,1,20,0,ROTATE,{:#.17g},{:#.17g},{}{}\n", start, step, count,
+                     speed != 0 ? std::format("\n,{:#.17g}", speed) : "");
 }
 std::string drive_card(double peak, double gamma, const std::string &theta0 = "",
                        const std::string &phases = "1,2,3", const char *wave = "SINE") {
-  return std::format("DRIVE,10,{},1,{:.17g},{:.17g},{}\n,{}\n", wave, peak, gamma, theta0,
+  return std::format("DRIVE,10,{},1.,{:#.17g},{:#.17g},{}\n,{}\n", wave, peak, gamma, theta0,
                      phases);
 }
 const char *driven = "SUBCASE 1\n  MOTION = 1\n  DRIVE = 10\n";
@@ -324,7 +324,7 @@ TEST(Drive, AutoFindsTheMagnetAxisAndChecksThePhaseSequence) {
   ThreePhase plain = t;
   plain.cards = motion_card(0, 10, 1) + drive_card(0, 0);
   auto text = three_phase_deck(plain);
-  text.replace(text.find("MATMAG,2,1.,,1"), 14, "MATMAG,2,1.,,0");
+  text.replace(text.find("MATMAG,2,1.,,1."), 15, "MATMAG,2,1.,,0.");
   EXPECT_NE(error_of(solve(std::get<Model>(parse_string(text))))
                 .find("so it has no d axis to find; give THETA0"),
             std::string::npos);
@@ -359,9 +359,9 @@ TEST(Drive, EachPositionIsTheStaticDeckWithItsPhaseCurrents) {
     // and LOAD 100 + k gives the phases the DRIVE's currents.
     std::string cards = motion_card(-10, 7.5, 4), control;
     for (size_t k = 0; k < 4; ++k) {
-      cards += std::format("MOTION,{},20,0,ROTATE,{:.17g}\n", k + 2, steps[k].position);
+      cards += std::format("MOTION,{},20,0,ROTATE,{:#.17g}\n", k + 2, steps[k].position);
       for (int c = 0; c < 3; ++c)
-        cards += std::format("ICIRC,{},{},{:.17g}\n", 100 + k, c + 1,
+        cards += std::format("ICIRC,{},{},{:#.17g}\n", 100 + k, c + 1,
                              steps[k].circuits[c].current);
       control += std::format("SUBCASE {}\n  MOTION = {}\n  LOAD = {}\n", k + 1, k + 2, 100 + k);
     }
@@ -496,7 +496,7 @@ TEST(Drive, BackEmfIsTheDerivativeOfTheLinkage) {
     ThreePhase t;
     t.iron = saturating;
     t.cards = motion_card(17 - h, h, 3) + "ICIRC,5,1,25.\nICIRC,5,2,-8.\nICIRC,5,3,-17.\n" +
-              (saturating ? "PARAM,MAGTOL,1e-12\n" : "");
+              (saturating ? "PARAM,MAGTOL,1.e-12\n" : "");
     t.control = "LOAD = 5\nSUBCASE 1\n  MOTION = 1\n";
     const auto r = solved(three_phase(t));
     const auto &s = r.cases[0].steps;
@@ -606,7 +606,7 @@ TEST(Drive, CardsAndCaseControl) {
   EXPECT_EQ(m.subcases[0].drive, 10);
   EXPECT_FALSE(m.subcases[0].apparent);
   EXPECT_TRUE(m.subcases[1].apparent);
-  t.cards = motion_card(0, 15, 24) + "DRIVE,10,SINE,1,20.,30.,AUTO\n,1,2,3\n";
+  t.cards = motion_card(0, 15, 24) + "DRIVE,10,SINE,1.,20.,30.,AUTO\n,1,2,3\n";
   EXPECT_FALSE(three_phase(t).drives.at(10).theta0.has_value());
 
   auto error = [&](const std::string &cards, const std::string &control = driven) {
@@ -615,41 +615,41 @@ TEST(Drive, CardsAndCaseControl) {
     bad.control = control;
     return error_of(parse_string(three_phase_deck(bad)));
   };
-  EXPECT_NE(error("DRIVE,10,SQUARE,1,1.\n,1,2,3\n").find("DRIVE WAVE must be SINE or SIX"),
+  EXPECT_NE(error("DRIVE,10,SQUARE,1.,1.\n,1,2,3\n").find("DRIVE WAVE must be SINE or SIX"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,0,1.\n,1,2,3\n").find("DRIVE 10 requires POLES > 0: the pole "
+  EXPECT_NE(error("DRIVE,10,SINE,0.,1.\n,1,2,3\n").find("DRIVE 10 requires POLES > 0: the pole "
                                                      "pairs of a rotation, or the pole pitch"),
             std::string::npos);
   EXPECT_NE(error("DRIVE,10,SINE,.02,1.\n,1,2,3\n")
                 .find("Subcase 1: DRIVE 10 with MOTION 1 ROTATE: POLES 0.02 is not a whole "
                       "number of pole pairs"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,-1.\n,1,2,3\n").find("DRIVE 10 requires IPEAK >= 0"),
+  EXPECT_NE(error("DRIVE,10,SINE,1.,-1.\n,1,2,3\n").find("DRIVE 10 requires IPEAK >= 0"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2\n").find("DRIVE 10 lists 2 phase circuits; it "
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2\n").find("DRIVE 10 lists 2 phase circuits; it "
                                                      "needs at least 3"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SIX,1,1.\n,1,2,3,11\n")
+  EXPECT_NE(error("DRIVE,10,SIX,1.,1.\n,1,2,3,11\n")
                 .find("DRIVE 10 SIX is the three-phase six-step waveform and lists 4"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2,2\n").find("DRIVE 10 lists circuit 2 twice"),
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2,2\n").find("DRIVE 10 lists circuit 2 twice"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2,11\n")
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2,11\n")
                 .find("DRIVE 10 phase 11 is a source that belongs to a CIRCUIT"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2,4\n")
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2,4\n")
                 .find("DRIVE 10 references undefined circuit or source 4"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.,,,7\n,1,2,3\n")
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.,,,7\n,1,2,3\n")
                 .find("DRIVE fields 7 and 8 must be blank"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2,3\n", "SUBCASE 1\n  DRIVE = 10\n")
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2,3\n", "SUBCASE 1\n  DRIVE = 10\n")
                 .find("Subcase 1 DRIVE 10 needs MOTION in the same subcase"),
             std::string::npos);
   EXPECT_NE(error("", "SUBCASE 1\n  MOTION = 1\n  DRIVE = 11\n")
                 .find("Subcase 1 references undefined DRIVE 11"),
             std::string::npos);
-  EXPECT_NE(error("DRIVE,10,SINE,1,1.\n,1,2,3\n",
+  EXPECT_NE(error("DRIVE,10,SINE,1.,1.\n,1,2,3\n",
                   std::string(driven) + "  LOAD = 5\n")
                 .find("Subcase 1: circuit 1 is a phase of DRIVE 10 and also has an ICIRC "
                       "current in LOAD 5"),

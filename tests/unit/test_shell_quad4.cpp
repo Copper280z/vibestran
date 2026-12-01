@@ -162,13 +162,13 @@ SolverResults run_patch(const std::function<std::array<double, 6>(double, double
   os << "SOL 101\nCEND\nSUBCASE 1\n  SPC = 1\n  LOAD = 1\n  DISPLACEMENT = ALL\n"
         "  STRESS = ALL\n  FORCE = ALL\nBEGIN BULK\n";
   for (int i = 0; i < 8; ++i)
-    os << std::format("GRID,{},,{},{},0.\n", i + 1, kPatchXY[static_cast<size_t>(i)][0],
+    os << std::format("GRID,{},,{:#},{:#},0.\n", i + 1, kPatchXY[static_cast<size_t>(i)][0],
                       kPatchXY[static_cast<size_t>(i)][1]);
   for (int e = 0; e < 5; ++e) {
     const auto &q = kPatchQuads[static_cast<size_t>(e)];
     os << std::format("CQUAD4,{},1,{},{},{},{}\n", e + 1, q[0], q[1], q[2], q[3]);
   }
-  os << std::format("PSHELL,1,1,{},1,,1\nMAT1,1,1.0E6,,0.25\n", t);
+  os << std::format("PSHELL,1,1,{:#},1,,1\nMAT1,1,1.0E6,,0.25\n", t);
   for (int i = 0; i < 4; ++i) {
     const auto v = exact(kPatchXY[static_cast<size_t>(i)][0], kPatchXY[static_cast<size_t>(i)][1]);
     for (char c : comps) {
@@ -251,12 +251,12 @@ SolverResults run_strip(const std::string &extra, double zoffs = 0.0) {
         "BEGIN BULK\n";
   for (int j = 0; j < 3; ++j)
     for (int i = 0; i <= 20; ++i)
-      os << std::format("GRID,{},,{},{},0.\n", 1 + i + 21 * j, 0.5 * i, 0.5 * j);
+      os << std::format("GRID,{},,{:#},{:#},0.\n", 1 + i + 21 * j, 0.5 * i, 0.5 * j);
   int e = 1;
   for (int j = 0; j < 2; ++j)
     for (int i = 0; i < 20; ++i) {
       const int a = 1 + i + 21 * j;
-      os << std::format("CQUAD4,{},1,{},{},{},{},,{}\n", e++, a, a + 1, a + 22, a + 21,
+      os << std::format("CQUAD4,{},1,{},{},{},{},,{:#}\n", e++, a, a + 1, a + 22, a + 21,
                         zoffs);
     }
   os << "PSHELL,1,1,0.1,1,,1\nMAT1,1,1.0E7,,0.0\n";
@@ -735,7 +735,7 @@ double orthotropic_cylinder_expansion_error(bool trias) {
       const double a = 2.0 * std::numbers::pi * i / kN;
       os << std::format("GRID,{},,{:.12f},{:.12f},{:.12f}\n", id(i, j), R * std::cos(a),
                         L * j / kM, R * std::sin(a));
-      os << std::format("TEMP,4,{},{}\n", id(i, j), dT);
+      os << std::format("TEMP,4,{},{:#}\n", id(i, j), dT);
     }
   int e = 1;
   for (int j = 0; j < kM; ++j)

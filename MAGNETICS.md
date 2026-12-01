@@ -41,7 +41,8 @@ are mandatory. The numerical implementation is built without fast-math.
 ## Deck dialect
 
 Free, 8-column and 16-column fields, continuations, `D`/implicit exponents and
-relative `INCLUDE` paths are supported. Unknown cards and unsupported fields are
+relative `INCLUDE` paths are supported. A real needs its decimal point, as in a
+structural deck: `MATMAG,1,1.` and `FREQUENCY = 60.`, not `1` or `60`. Unknown cards and unsupported fields are
 errors. These magnetic cards are Vibestran extensions, not standard Nastran cards.
 
 ```text
@@ -149,7 +150,7 @@ mesh stays connected across the cut; no duplicated grids are necessary.
 ESET,40,1001,THRU,1400
 $ Repeat FSET for every face covering the one internal cut.
 FSET,41,1001,11,12,13
-COIL,50,40,80,41
+COIL,50,40,80.,41
 ICIRC,100,50,3.5
 ```
 
@@ -169,7 +170,7 @@ than once.
 ```text
 CORD2R,60,,0.,0.,0.,0.,1.,0.     $ z along +y where the coil crosses x > 0
 ,1.,0.,0.
-COIL,50,40,80,CUT,60
+COIL,50,40,80.,CUT,60
 ```
 
 For an open winding, START_FSET is the entry cap (normals into the conductor)
@@ -264,10 +265,10 @@ AXIS=2 tangential. North and south poles share one material by using
 opposite AXIS signs:
 
 ```text
-CORD2R,100,,0,0,0,0,0,1          $ rotor frame: rotating it moves every magnet
-,0.9848,0.1736,0
-CORD2R,101,100,0,0,0,0,0,1       $ pole frame, given in rotor coordinates
-,1,0,0
+CORD2R,100,,0.,0.,0.,0.,0.,1.         $ rotor frame: rotating it moves every magnet
+,0.9848,0.1736,0.
+CORD2R,101,100,0.,0.,0.,0.,0.,1.      $ pole frame, given in rotor coordinates
+,1.,0.,0.
 MATMAG,5,1.05,,1.2
 PMAG,11,5,101,1                  $ north pole
 PMAG,12,5,101,-1                 $ south pole
@@ -351,12 +352,12 @@ return legs. For example:
 ```text
 MAG2D,0,0.05
 PMAG2D,10,1
-MATMAG,1,1
+MATMAG,1,1.
 $ CQUAD4/CTRIA3 elements reference property 10; ESETs select winding slots.
-COIL2D,21,101,40
-COIL2D,22,102,-40
+COIL2D,21,101,40.
+COIL2D,22,102,-40.
 CIRCUIT,20,,21,1,22,1
-ICIRC,7,20,5
+ICIRC,7,20,5.
 ```
 
 Each leg carries 200 ampere-turns, in opposite directions. `LOAD=7` selects the
@@ -404,7 +405,7 @@ MAGAXI,0
 PMAG2D,10,1
 MATMAG,1,1.
 $ GRID,id,,r,0.,z for every grid; CQUAD4/CTRIA3 in the x-z plane
-COIL2D,21,101,88        $ 88 turns around the axis over ESET 101
+COIL2D,21,101,88.       $ 88 turns around the axis over ESET 101
 ICIRC,7,21,2.
 ```
 
@@ -1209,9 +1210,9 @@ BEGIN BULK
 ESET,20,PROP,2,3                    $ rotor iron and magnets
 MOTION,1,20,0,ROTATE,0.,1.25,72     $ one electrical period of a 4-pole-pair rotor
 ,3000.                              $ rpm, for the back-EMF in volts
-DRIVE,10,SINE,4,20.,30.             $ 20 A peak, gamma 30 deg, THETA0 AUTO
+DRIVE,10,SINE,4.,20.,30.            $ 20 A peak, gamma 30 deg, THETA0 AUTO
 ,1,2,3                              $ phase circuits in sequence
-DRIVE,11,SINE,4,0.                  $ no load: back-EMF and magnet linkage
+DRIVE,11,SINE,4.,0.                 $ no load: back-EMF and magnet linkage
 ,1,2,3
 ...
 ```

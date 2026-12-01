@@ -38,6 +38,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 from common.runs import add_vibestran_argument, solve  # noqa: E402
 from magnetic import support  # noqa: E402  (selects matplotlib's Agg backend)
 import matplotlib.patheffects as pe  # noqa: E402
@@ -134,30 +135,30 @@ def write_deck(path, nodes, elements):
         "MAGAXI,0",
         "MATMAG,1,1.", f"PMAG2D,{AIR},1", f"PMAG2D,{TUBE},1",
         "MATMAG,2,,1", f"PMAG2D,{STEEL},2",
-        f"MATMAG,3,{MU_MAGNET},,{BR}",
+        f"MATMAG,3,{real(MU_MAGNET)},,{real(BR)}",
         # Magnetized along -z (basic z is the symmetry axis); its
         # anti-periodic neighbours point +z.
         f"PMAG2D,{MAGNET},3,0,-3",
         f"PAIRGAP,{GAP_PID}",
         "MBC,1,0,ZERO",
-        f"MPERIOD,1,ANTI,31,32,0,{PITCHES},{POLE:.12g}",
+        f"MPERIOD,1,ANTI,31,32,0,{PITCHES},{real(POLE, 12)}",
         *support.tablebh(1),
     ]
     lines += [
         f"ESET,20,{mover[0]},THRU,{mover[-1]}",
-        f"MOTION,1,20,0,TRANSLATE,0.,{2 * POLE / RATED:.12g},{RATED}", f",{SPEED}",
-        f"MOTION,2,20,0,TRANSLATE,0.,{tooth_period / COGGING:.12g},{COGGING}",
-        f"DRIVE,10,SINE,{POLE},{PEAK},0.", ",1,2,3",
-        f"DRIVE,11,SINE,{POLE},0.,0.", ",1,2,3",
+        f"MOTION,1,20,0,TRANSLATE,0.,{real(2 * POLE / RATED, 12)},{RATED}", f",{real(SPEED)}",
+        f"MOTION,2,20,0,TRANSLATE,0.,{real(tooth_period / COGGING, 12)},{COGGING}",
+        f"DRIVE,10,SINE,{real(POLE)},{real(PEAK)},0.", ",1,2,3",
+        f"DRIVE,11,SINE,{real(POLE)},0.,0.", ",1,2,3",
     ]
     # Probes at mid-gap, fixed in space: the air-gap element gives the field.
     for k in range(PROBES):
-        lines.append(f"MPROBE,{k + 1},0,{(R_TUBE + R_GAP) / 2:.15g},0.,"
-                     f"{Z0 + POLE * k / (PROBES - 1):.15g}")
+        lines.append(f"MPROBE,{k + 1},0,{real((R_TUBE + R_GAP) / 2, 15)},0.,"
+                     f"{real(Z0 + POLE * k / (PROBES - 1), 15)}")
     used = sorted({n for _, tri in elements for n in tri})
     for n in used:
         r, z = nodes[n]
-        lines.append(f"GRID,{n},,{r:.15g},0.,{z:.15g}")
+        lines.append(f"GRID,{n},,{real(r, 15)},0.,{real(z, 15)}")
     coils = {}
     owner = {}  # each element's edges, for the periodic sides
     for eid, (role, tri) in enumerate(elements, start=1):
@@ -178,7 +179,7 @@ def write_deck(path, nodes, elements):
     for k, eids in sorted(coils.items()):
         phase, sign = COILS[k]
         lines.append(f"ESET,{100 + k}," + ",".join(map(str, eids)))
-        lines.append(f"COIL2D,{100 + k},{100 + k},{sign * TURNS}")
+        lines.append(f"COIL2D,{100 + k},{100 + k},{real(sign * TURNS)}")
         members[phase].append(100 + k)
     for c, phase in enumerate(PHASES, start=1):
         lines.append(f"CIRCUIT,{c},1," + ",".join(f"{i},1" for i in members[phase]))

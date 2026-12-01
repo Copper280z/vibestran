@@ -1011,8 +1011,8 @@ public:
   /// default); a positive value, or no PARAM, selects consistent mass, which
   /// is vibestran's default.
   [[nodiscard]] bool use_lumped_mass() const {
-    const auto coupmass = param_real("COUPMASS");
-    return coupmass && *coupmass <= 0.0;
+    const auto coupmass = param_integer("COUPMASS");
+    return coupmass && *coupmass <= 0;
   }
 
   /// Number of entries of `nodes` that are scalar points.

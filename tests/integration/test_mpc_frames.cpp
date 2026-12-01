@@ -84,7 +84,7 @@ std::string static_deck(const std::string& bulk, const std::string& cases = "") 
 std::string turned_frame(const int cid, const double degrees) {
     const double angle = degrees * std::numbers::pi / 180.0;
     std::ostringstream card;
-    card << std::setprecision(17) << "CORD2R," << cid << ",,0.,0.,0.,0.,0.,1.,\n,"
+    card << std::setprecision(17) << std::showpoint << "CORD2R," << cid << ",,0.,0.,0.,0.,0.,1.,\n,"
          << std::cos(angle) << "," << std::sin(angle) << ",0.\n";
     return card.str();
 }

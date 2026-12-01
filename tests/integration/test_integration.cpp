@@ -191,6 +191,7 @@ ENDDATA
 
 static std::string make_single_cquad4_pressure_bdf(const std::string& load_cards) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -212,6 +213,7 @@ static std::string make_single_cquad4_pressure_bdf(const std::string& load_cards
 
 static std::string make_single_chexa_pressure_bdf(const std::string& load_cards) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -370,6 +372,8 @@ static std::string make_cquad4_cantilever_bdf(
     auto node_id = [nx](int ix, int iy) { return iy * (nx + 1) + ix + 1; };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -434,6 +438,8 @@ static std::string make_closed_tube_cantilever_bdf(
     };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -498,6 +504,8 @@ static std::string make_cylindrical_shell_pressure_sector_bdf(int ntheta,
     };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -632,6 +640,7 @@ static constexpr std::array<LineElementSpec, 2> kLineElementSpecs{{
 
 static std::string make_line_thermal_bdf(const LineElementSpec& spec) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -651,6 +660,7 @@ static std::string make_line_thermal_bdf(const LineElementSpec& spec) {
 
 static std::string make_beam_shell_interconnection_thermal_bdf(bool with_beams) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -685,6 +695,7 @@ static std::string make_beam_shell_interconnection_thermal_bdf(bool with_beams) 
 
 static std::string make_shell_solid_interconnection_thermal_bdf(bool with_skins) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -726,6 +737,7 @@ static std::string make_shell_solid_interconnection_thermal_bdf(bool with_skins)
 
 static std::string make_beam_solid_interconnection_thermal_bdf(bool with_beams) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -788,6 +800,8 @@ static std::string make_cylindrical_shell_axial_full_ring_bdf() {
     };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -829,6 +843,7 @@ static std::string make_cylindrical_shell_axial_full_ring_bdf() {
 
 static std::string make_cylindrical_shell_axial_slice_bdf() {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -856,6 +871,7 @@ static std::string make_cylindrical_shell_axial_slice_bdf() {
 
 static std::string make_shell_solid_flap_bdf(bool with_skin_shell) {
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -894,6 +910,8 @@ static std::string make_line_on_solid_moment_bdf(const LineElementSpec& spec) {
     };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -955,6 +973,8 @@ static std::string make_line_on_shell_moment_bdf(const LineElementSpec& spec) {
     };
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\n"
         << "CEND\n"
         << "SUBCASE 1\n"
@@ -2343,6 +2363,7 @@ TEST(Modal, CantileverBarHex_FirstBendingMode) {
 
     // Build BDF programmatically
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 103\nCEND\n";
     bdf << "SUBCASE 1\n  SPC = 1\n  METHOD = 1\n  EIGENVECTOR = ALL\n";
     bdf << "BEGIN BULK\n";
@@ -2419,6 +2440,8 @@ TEST(Modal, FreeBarHex_RigidBodyModes) {
     const double E = 200e9, rho = 7850.0;
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 103\nCEND\n";
     bdf << "SUBCASE 1\n  METHOD = 1\n";
     bdf << "BEGIN BULK\n";
@@ -2487,6 +2510,7 @@ TEST(Modal, SimplySupportedBeamCQuad4_FirstBendingMode) {
     // Build a 10-element CQUAD4 beam mesh (simply supported at ends: T3 fixed)
     const int NX = 10;
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 103\nCEND\n";
     bdf << "SUBCASE 1\n  SPC = 1\n  METHOD = 1\n";
     bdf << "BEGIN BULK\n";
@@ -2534,6 +2558,8 @@ TEST(Modal, ModesAscendingFrequency) {
     const double E = 200e9, rho = 7850.0;
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 103\nCEND\n";
     bdf << "SUBCASE 1\n  SPC = 1\n  METHOD = 1\n";
     bdf << "BEGIN BULK\n";
@@ -2591,6 +2617,8 @@ TEST(Modal, DisplacementPlotProducesF06EigenvectorOutput) {
     const double E = 200e9, rho = 7850.0;
 
     std::ostringstream bdf;
+
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 103\nCEND\n";
     bdf << "SUBCASE 1\n  SPC = 1\n  METHOD = 1\n  DISPLACEMENT(PLOT) = ALL\n";
     bdf << "BEGIN BULK\n";
@@ -2985,6 +3013,7 @@ ENDDATA
 TEST(Integration, BeamShellInterconnectionMatchesCombinedAxialStiffness) {
     auto make_bdf = [](bool with_beams) {
         std::ostringstream bdf;
+        bdf << std::showpoint; // Nastran reals need a decimal point
         bdf << "SOL 101\n"
             << "CEND\n"
             << "SUBCASE 1\n"
@@ -3033,6 +3062,7 @@ TEST(Integration, BeamShellInterconnectionMatchesCombinedAxialStiffness) {
 TEST(Integration, ShellSolidInterconnectionMatchesCombinedAxialStiffness) {
     auto make_bdf = [](bool with_skins) {
         std::ostringstream bdf;
+        bdf << std::showpoint; // Nastran reals need a decimal point
         bdf << "SOL 101\n"
             << "CEND\n"
             << "SUBCASE 1\n"
@@ -3091,6 +3121,7 @@ TEST(Integration, ShellSolidInterconnectionMatchesCombinedAxialStiffness) {
 TEST(Integration, BeamSolidInterconnectionMatchesCombinedAxialStiffness) {
     auto make_bdf = [](bool with_beams) {
         std::ostringstream bdf;
+        bdf << std::showpoint; // Nastran reals need a decimal point
         bdf << "SOL 101\n"
             << "CEND\n"
             << "SUBCASE 1\n"
@@ -3726,7 +3757,7 @@ SUBCASE 1
   SPC = 1
 BEGIN BULK
 GRID,1,,0.,0.,0.
-GRID,2,,{:.17g},{:.17g},0.
+GRID,2,,{:#.17g},{:#.17g},0.
 MAT1,1,1.0E7,,0.3
 PBAR,1,1,2.,0.5,0.8,0.6
 CBAR,1,1,1,2,-0.5,{:.17g},0.
@@ -4130,6 +4161,7 @@ static std::string make_ss_plate_bdf(int n, bool triangles) {
     // Simply supported square plate a = 1, t = 0.01, E = 1e7, nu = 0.3, under
     // uniform pressure q = 1 (PLOAD2); w = 0 on all edges, in-plane fixed.
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\nCEND\nSUBCASE 1\n  LOAD = 1\n  SPC = 1\nBEGIN BULK\n"
         << "MAT1,1,1.0E7,,0.3\nPSHELL,1,1,0.01,1\n";
     auto id = [n](int i, int j) { return 1 + j * (n + 1) + i; };
@@ -4186,6 +4218,7 @@ TEST(Integration, Ctria3CantileverMomentAndShearMatchStatics) {
     // It is a Reissner-Mindlin element and reports the transverse shear
     // |Q| = P / b (the old DKT element reported zero).
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\nCEND\nSUBCASE 1\n  LOAD = 1\n  SPC = 1\n  STRESS = ALL\nBEGIN BULK\n"
         << "MAT1,1,1.0E7,,0.0\nPSHELL,1,1,0.1,1,,1\n";
     for (int i = 0; i <= 10; ++i)
@@ -4224,6 +4257,7 @@ TEST(Integration, Cquad4CantileverForcesAndShearStressMatchStatics) {
     // (the -z fibre in tension), Qx = +P / b; the peak transverse shear
     // stress is 1.5 Qx / t and the Z1 (bottom) fibre is in tension.
     std::ostringstream bdf;
+    bdf << std::showpoint; // Nastran reals need a decimal point
     bdf << "SOL 101\nCEND\nSUBCASE 1\n  LOAD = 1\n  SPC = 1\n  STRESS = ALL\n"
         << "  FORCE = ALL\nBEGIN BULK\nMAT1,1,1.0E7,,0.0\nPSHELL,1,1,0.1,1,,1\n";
     for (int i = 0; i <= 10; ++i)

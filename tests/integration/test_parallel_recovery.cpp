@@ -146,7 +146,7 @@ TEST(ParallelAssembly, ThermalSystemIsIndependentOfTheThreadCount) {
     for (int k = 0; k <= n; ++k)
         for (int j = 0; j <= n; ++j)
             for (int i = 0; i <= n; ++i)
-                deck << std::format("GRID,{},,{},{},{}\n", node(i, j, k), (i + .3 * j) / 7., (j + .1 * k) / 3., k / 11.);
+                deck << std::format("GRID,{},,{:#},{:#},{:#}\n", node(i, j, k), (i + .3 * j) / 7., (j + .1 * k) / 3., k / 11.);
     int eid = 1;
     for (int k = 0; k < n; ++k)
         for (int j = 0; j < n; ++j)
@@ -154,7 +154,7 @@ TEST(ParallelAssembly, ThermalSystemIsIndependentOfTheThreadCount) {
                 deck << std::format("CHEXA,{},1,{},{},{},{},{},{},+\n+,{},{}\n", eid, node(i, j, k), node(i + 1, j, k),
                                     node(i + 1, j + 1, k), node(i, j + 1, k), node(i, j, k + 1), node(i + 1, j, k + 1),
                                     node(i + 1, j + 1, k + 1), node(i, j + 1, k + 1));
-                deck << std::format("QVOL,2,{},,{}\n", 11.0 + eid % 7, eid);
+                deck << std::format("QVOL,2,{:#},,{}\n", 11.0 + eid % 7, eid);
                 ++eid;
             }
     for (int k = 0; k <= n; ++k)
@@ -192,7 +192,7 @@ TEST(ParallelAssembly, AutoSpcIsIndependentOfTheThreadCount) {
     deck << "SOL 101\nCEND\nSPC = 1\nBEGIN BULK\nMAT1,1,1.0E7,,0.3\nPBAR,1,1,2.0,3.0,3.0\n"
          << "CORD2R,5,,0.,0.,0.,0.3,0.4,0.8\n,0.9,0.1,0.2\n";
     for (int g = 1; g <= bars + 1; ++g)
-        deck << std::format("GRID,{},,{},{},{},{}\n", g, 0.6 * g, 0.8 * g, 0.,
+        deck << std::format("GRID,{},,{:#},{:#},{:#},{}\n", g, 0.6 * g, 0.8 * g, 0.,
                             g % 3 == 0 ? "5" : "");
     for (int e = 1; e <= bars; ++e)
         deck << std::format("CBAR,{},1,{},{},0.,0.,1.\n", e, e, e + 1);

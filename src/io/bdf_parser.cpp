@@ -1258,6 +1258,21 @@ std::string without_blanks(std::string s) {
   std::erase_if(s, [](char c) { return c == ' ' || c == '\t'; });
   return s;
 }
+
+// The error for a real field holding `s`. A number without a decimal point,
+// such as 12 or 1E3, gets the corrected form: Nastran requires the point.
+std::string not_a_real_message(const std::string &s, const int line) {
+  const std::string text = without_blanks(s);
+  if (!parse_real_or_integer(text))
+    return std::format("Line {}: cannot parse real: '{}'", line, s);
+  const auto mantissa_end = text.find_first_of("EeDd+-", 1);
+  std::string fixed = text;
+  fixed.insert(mantissa_end == std::string::npos ? fixed.size() : mantissa_end,
+               1, '.');
+  return std::format("Line {}: '{}' is not a real number: Nastran reals need "
+                     "a decimal point, as in '{}'",
+                     line, s, fixed);
+}
 } // namespace
 
 double BdfParser::parse_double(const std::string &s, int line) {
@@ -1266,7 +1281,7 @@ double BdfParser::parse_double(const std::string &s, int line) {
   // Nastran allows "1.5E+3", "1.5+3" (implicit E) and "1.5D+3" (Fortran D).
   if (const auto value = parse_real(without_blanks(s)))
     return *value;
-  throw ParseError(std::format("Line {}: cannot parse double: '{}'", line, s));
+  throw ParseError(not_a_real_message(s, line));
 }
 
 int BdfParser::parse_int(const std::string &s, int line) {
@@ -1282,7 +1297,7 @@ namespace {
 double parse_double_field(const std::string &s, const int line) {
   if (const auto value = parse_real(without_blanks(s)))
     return *value;
-  throw ParseError(std::format("Line {}: cannot parse double: '{}'", line, s));
+  throw ParseError(not_a_real_message(s, line));
 }
 
 int parse_int_field(const std::string &s, const int line) {
@@ -3247,18 +3262,19 @@ void BdfParser::process_param(ParseContext &ctx,
   // value is reported rather than replaced by a default where it is used.
   static const std::unordered_map<std::string, bool> numeric{
       // name -> integer (true) or real (false)
-      {"WTMASS", false},   {"COUPMASS", false}, {"SNORM", false},
+      {"WTMASS", false},   {"COUPMASS", true},  {"SNORM", false},
       {"MAXRATIO", false}, {"BAILOUT", true},   {"ASPECT", false},
       {"JACMIN", false},   {"WARP", false},     {"TAPER", false},
       {"MINANGLE", false}, {"MAXANGLE", false}, {"DUPNODTOL", false},
-      {"AUTOMERGE", true}};
+      {"AUTOMERGE", true}, {"EPZERO", false}};
   if (const auto it = numeric.find(name);
       it != numeric.end() && !f[2].empty() &&
       !(it->second ? parse_integer(f[2]).has_value()
                    : parse_real(f[2]).has_value()))
-    throw ParseError(std::format("Line {}: PARAM,{} value '{}' is not {}",
-                                 ctx.line_num, name, f[2],
-                                 it->second ? "an integer" : "a real number"));
+    throw ParseError(std::format(
+        "Line {}: PARAM,{} value '{}' is not {}", ctx.line_num, name, f[2],
+        it->second ? "an integer"
+                   : "a real number (Nastran reals need a decimal point)"));
   ctx.model.params[name] = f[2];
 }
 
@@ -3420,15 +3436,10 @@ void BdfParser::process_rbe2(ParseContext &ctx,
   for (size_t i = 4; i < f.size(); ++i) {
     if (f[i].empty())
       continue;
-    // Last field may be ALPHA (a real number) — skip if looks like float
-    // Simple check: if it contains a '.' or 'E' or 'e', it's ALPHA
-    const std::string &fld = f[i];
-    bool is_real = fld.find('.') != std::string::npos ||
-                   fld.find('E') != std::string::npos ||
-                   fld.find('e') != std::string::npos;
-    if (is_real)
-      break; // ALPHA field — done
-    rbe.gm.push_back(NodeId(parse_int(fld, ctx.line_num)));
+    // A real number after the grids is ALPHA, which ends the list.
+    if (parse_real(without_blanks(f[i])))
+      break;
+    rbe.gm.push_back(NodeId(parse_int(f[i], ctx.line_num)));
   }
 
   ctx.model.rbe2s.push_back(std::move(rbe));
@@ -3446,48 +3457,55 @@ void BdfParser::process_rbe3(ParseContext &ctx,
   rbe.ref_node = NodeId(parse_int(f[3], ctx.line_num));
   rbe.refc     = DofSet::from_int(parse_int(f[4], ctx.line_num));
 
-  // Parse weight groups starting at field 5
-  // A weight group starts with a real weight, then an integer component set,
-  // then one or more integer node IDs.
+  // Weight groups start at field 5: a real weight, an integer component set,
+  // then integer grid IDs. A weight needs its decimal point, which is what
+  // separates it from a grid ID, so "1" after a grid is a grid, not a weight.
+  // The UM and ALPHA keywords end the groups; their data are not read.
   size_t i = 5;
   while (i < f.size()) {
     if (f[i].empty()) { ++i; continue; }
+    const std::string word = uppercase_copy(f[i]);
+    if (word == "UM" || word == "ALPHA")
+      break;
 
-    // A weight group starts with a real weight; skip anything else.
-    const auto weight = parse_real(f[i]);
+    const auto weight = parse_real(without_blanks(f[i]));
     if (!weight) {
-      ++i;
-      continue;
+      if (parse_integer(without_blanks(f[i])))
+        throw ParseError(std::format(
+            "Line {}: RBE3 {}: '{}' where a weight should start a group: a "
+            "weight is a real number and needs a decimal point",
+            ctx.line_num, rbe.eid.value, f[i]));
+      throw ParseError(std::format("Line {}: RBE3 {}: expected a weight, found '{}'",
+                                   ctx.line_num, rbe.eid.value, f[i]));
     }
-    const double w = *weight;
     ++i;
-
-    if (i >= f.size() || f[i].empty()) break;
-    int comp_int = parse_int(f[i], ctx.line_num);
-    ++i;
+    while (i < f.size() && f[i].empty())
+      ++i;
+    if (i >= f.size())
+      throw ParseError(std::format("Line {}: RBE3 {}: weight {} has no component set",
+                                   ctx.line_num, rbe.eid.value, *weight));
 
     Rbe3WeightGroup wg;
-    wg.weight    = w;
-    wg.component = DofSet::from_int(comp_int);
+    wg.weight    = *weight;
+    wg.component = DofSet::from_int(parse_int(f[i], ctx.line_num));
+    ++i;
 
-    // Collect node IDs until next real field or end
+    // Grid IDs run until the next weight, keyword or the end of the card.
     while (i < f.size()) {
       if (f[i].empty()) { ++i; continue; }
-      const std::string &fld = f[i];
-      bool is_real = fld.find('.') != std::string::npos ||
-                     fld.find('E') != std::string::npos ||
-                     fld.find('e') != std::string::npos;
-      if (is_real)
-        break; // start of next weight group
-      const auto nid = parse_integer(fld);
-      if (!nid)
+      if (parse_real(without_blanks(f[i])))
         break;
-      wg.nodes.push_back(NodeId(*nid));
+      const std::string next = uppercase_copy(f[i]);
+      if (next == "UM" || next == "ALPHA")
+        break;
+      wg.nodes.push_back(NodeId(parse_int(f[i], ctx.line_num)));
       ++i;
     }
 
-    if (!wg.nodes.empty())
-      rbe.weight_groups.push_back(std::move(wg));
+    if (wg.nodes.empty())
+      throw ParseError(std::format("Line {}: RBE3 {}: weight group {} has no grids",
+                                   ctx.line_num, rbe.eid.value, wg.weight));
+    rbe.weight_groups.push_back(std::move(wg));
   }
 
   ctx.model.rbe3s.push_back(std::move(rbe));

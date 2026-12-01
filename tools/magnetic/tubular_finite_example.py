@@ -49,6 +49,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import real  # noqa: E402
 from common.runs import add_vibestran_argument, solve  # noqa: E402
 from magnetic import support  # noqa: E402  (selects matplotlib's Agg backend)
 import matplotlib.pyplot as plt  # noqa: E402
@@ -182,7 +183,7 @@ def write_deck(path, grids, triangles):
         # Materials: air, steel with its B-H table, and the magnets.
         "MATMAG,1,1.",
         "MATMAG,2,,1",
-        f"MATMAG,3,{MU_MAGNET},,{BR}",
+        f"MATMAG,3,{real(MU_MAGNET)},,{real(BR)}",
         f"PMAG2D,{AIR},1", f"PMAG2D,{ROD_AIR},1", f"PMAG2D,{TUBE},1", f"PMAG2D,{STEEL},2",
         # Magnets point along +z or -z (the z axis is the symmetry axis).
         f"PMAG2D,{MAGNET_UP},3,0,3",
@@ -195,17 +196,17 @@ def write_deck(path, grids, triangles):
         "MBC,1,0,ZERO",
         # The slice repeats every PERIOD along the axis (FSET 31 is its
         # bottom edge, FSET 32 its top). One copy: results are one motor's.
-        f"MPERIOD,1,PERIODIC,31,32,0,1,{PERIOD}",
+        f"MPERIOD,1,PERIODIC,31,32,0,1,{real(PERIOD)}",
         # The moving part, and the sweep: from -20 mm, one electrical period.
         f"ESET,20,1,THRU,{moving}",
-        f"MOTION,1,20,0,TRANSLATE,{-POLE},{step:.12g},{POSITIONS}",
-        f",{SPEED}",
+        f"MOTION,1,20,0,TRANSLATE,{real(-POLE)},{real(step, 12)},{POSITIONS}",
+        f",{real(SPEED)}",
         # Phase currents from the position: pole pitch POLE, PEAK amps on
         # the q axis (DRIVE 10) or none (DRIVE 11), the magnets' d axis found
         # from the no-load flux (THETA0 blank: AUTO).
-        f"DRIVE,10,SINE,{POLE},{PEAK},0.",
+        f"DRIVE,10,SINE,{real(POLE)},{real(PEAK)},0.",
         ",1,2,3",
-        f"DRIVE,11,SINE,{POLE},0.,0.",
+        f"DRIVE,11,SINE,{real(POLE)},0.,0.",
         ",1,2,3",
         *support.tablebh(1),
     ]
@@ -213,7 +214,7 @@ def write_deck(path, grids, triangles):
     # Grids at (r, 0, z), and the triangles.
     for n in sorted({n for _, corners in triangles for n in corners}):
         r, z = grids[n]
-        deck.append(f"GRID,{n},,{r:.15g},0.,{z:.15g}")
+        deck.append(f"GRID,{n},,{real(r, 15)},0.,{real(z, 15)}")
     for k, (role, corners) in enumerate(triangles, start=1):
         pid = AIR if isinstance(role, tuple) else role   # a coil is air too
         deck.append(f"CTRIA3,{k},{pid},{corners[0]},{corners[1]},{corners[2]}")
@@ -235,7 +236,7 @@ def write_deck(path, grids, triangles):
     for k, (phase, sign) in enumerate(COILS):
         elements = [str(e) for e, (role, _) in enumerate(triangles, start=1) if role == ("coil", k)]
         deck.append(f"ESET,{100 + k}," + ",".join(elements))
-        deck.append(f"COIL2D,{100 + k},{100 + k},{sign * TURNS}")
+        deck.append(f"COIL2D,{100 + k},{100 + k},{real(sign * TURNS)}")
         phases[phase].append(100 + k)
     for circuit, phase in enumerate("ABC", start=1):
         deck.append(f"CIRCUIT,{circuit},1," + ",".join(f"{c},1" for c in phases[phase]))

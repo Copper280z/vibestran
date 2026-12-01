@@ -54,7 +54,7 @@ std::string deck(const Mesh &mesh, bool tied, bool modal) {
   for (const Grid &g : mesh.grids)
     pos[g.id] = g;
   for (const Grid &g : mesh.grids)
-    b += std::format("GRID,{},,{:.17g},{:.17g},{:.17g}\n", g.id, g.x, g.y, g.z);
+    b += std::format("GRID,{},,{:#.17g},{:#.17g},{:#.17g}\n", g.id, g.x, g.y, g.z);
   std::string elems = mesh.elements;
   for (const auto &[m, a, c] : mesh.omitted) {
     const std::string tag = std::format("<{}>", m);
@@ -62,7 +62,7 @@ std::string deck(const Mesh &mesh, bool tied, bool modal) {
     elems.replace(at, tag.size(), tied ? std::to_string(m) : "");
     if (tied) {
       const Grid &ga = pos.at(a), &gc = pos.at(c);
-      b += std::format("GRID,{},,{:.17g},{:.17g},{:.17g}\n", m, 0.5 * (ga.x + gc.x),
+      b += std::format("GRID,{},,{:#.17g},{:#.17g},{:#.17g}\n", m, 0.5 * (ga.x + gc.x),
                        0.5 * (ga.y + gc.y), 0.5 * (ga.z + gc.z));
       for (int d = 1; d <= 3; ++d)
         b += std::format("MPC,10,{},{},1.0,{},{},-0.5\n,,{},{},-0.5\n", m, d, a, d, c, d);

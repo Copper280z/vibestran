@@ -207,7 +207,7 @@ std::string chain(int masses, int nd, double v1 = 0.0, const std::string& extra 
     std::string text = "SOL 103\nCEND\nMETHOD = 1\nSPC = 1\nDISPLACEMENT = ALL\nBEGIN BULK\n";
     text += v1 > 0.0 ? std::format("EIGRL,1,{},,{}\n", v1, nd) : std::format("EIGRL,1,,,{}\n", nd);
     for (int g = 0; g <= masses + 1; ++g)
-        text += std::format("GRID,{},,{}.,0.,0.,,23456\n", g + 1, g);
+        text += std::format("GRID,{},,{:#}.,0.,0.,,23456\n", g + 1, g);
     for (int g = 1; g <= masses + 1; ++g)
         text += std::format("CELAS2,{},1000.,{},1,{},1\n", g, g, g + 1);
     for (int g = 1; g <= masses; ++g)
@@ -377,11 +377,11 @@ TEST(ModalChecks, TheModesOfAFreeBodyDoNotDependOnTheUnits) {
         const int across = 5;
         const auto grid = [&](int i, int j, int k) { return 1 + i + (across + 1) * (j + (across + 1) * k); };
         std::string text = std::format(
-            "SOL 103\nCEND\nMETHOD = 1\nBEGIN BULK\nEIGRL,1,,,{}\nPSOLID,1,1\nMAT1,1,{:.8g},,.3,{:.8g}\n", nd, E, rho);
+            "SOL 103\nCEND\nMETHOD = 1\nBEGIN BULK\nEIGRL,1,,,{}\nPSOLID,1,1\nMAT1,1,{:#.8g},,.3,{:#.8g}\n", nd, E, rho);
         for (int k = 0; k <= 1; ++k)
             for (int j = 0; j <= across; ++j)
                 for (int i = 0; i <= across; ++i)
-                    text += std::format("GRID,{},,{:.8g},{:.8g},{:.8g}\n", grid(i, j, k), 1.3 * i * size, j * size, k * size);
+                    text += std::format("GRID,{},,{:#.8g},{:#.8g},{:#.8g}\n", grid(i, j, k), 1.3 * i * size, j * size, k * size);
         int element = 1;
         for (int j = 0; j < across; ++j)
             for (int i = 0; i < across; ++i)

@@ -71,7 +71,7 @@ inline std::string deck(const Axi &g) {
                     g.cards;
   for (int j = 0; j < nz; ++j)
     for (int i = 0; i < nr; ++i)
-      out += std::format("GRID,{},,{:.17g},0.,{:.17g}\n", grid(i, j), g.r[i],
+      out += std::format("GRID,{},,{:#.17g},0.,{:#.17g}\n", grid(i, j), g.r[i],
                          g.z[j] + g.dz(g.r[i], g.z[j]));
   std::map<int, std::vector<int>> by_property;
   int id = 1;
@@ -191,7 +191,7 @@ inline Axi tube(const Tube &t) {
   for (size_t j = 0; j + 1 < g.z.size(); ++j)
     for (size_t i = 0; i + 1 < g.r.size(); ++i)
       present.insert(g.property((g.r[i] + g.r[i + 1]) / 2, (g.z[j] + g.z[j + 1]) / 2));
-  g.cards = "PARAM,MAGTOL,1e-11\nMATMAG,1,1.\nPMAG2D,1,1\nPMAG2D,5,1\nPMAG2D,7,1\n"
+  g.cards = "PARAM,MAGTOL,1.e-11\nMATMAG,1,1.\nPMAG2D,1,1\nPMAG2D,5,1\nPMAG2D,7,1\n"
             "MATMAG,3,1.05,,1.2\nPMAG2D,4,3,0,3\nPMAG2D,6,3,0,-3\nMBC,1,0,ZERO\n";
   g.cards += t.saturating ? "MATMAG,2,,1\nPMAG2D,2,2\nTABLEBH,1\n,0.,0.,.5,60.,1.,120.,1.3,250.\n"
                             ",1.5,800.,1.6,1800.,1.7,4500.,1.8,10000.\n,1.9,20000.,2.,40000.,"
@@ -204,7 +204,7 @@ inline Axi tube(const Tube &t) {
     if (!present.contains(10 + k))
       continue;
     const int sign = (k % 3 == 1 ? -1 : 1) * (k / 3 % 2 ? -1 : 1);
-    g.cards += std::format("PMAG2D,{},1\nCOIL2D,{},{},{}\n", 10 + k, 200 + k, 110 + k, 88 * sign);
+    g.cards += std::format("PMAG2D,{},1\nCOIL2D,{},{},{:#}\n", 10 + k, 200 + k, 110 + k, 88. * sign);
     circuits[static_cast<size_t>(std::array{0, 2, 1}[k % 3])] += std::format(",{},1", 200 + k);
   }
   for (size_t k = 0; k < 3; ++k)
@@ -219,7 +219,7 @@ inline Axi tube(const Tube &t) {
   g.control = "MAGBC = 1\n";
   if (t.current != 0) {
     g.control += "LOAD = 5\n";
-    g.cards += std::format("ICIRC,5,1,{0:.17g}\nICIRC,5,2,{1:.17g}\nICIRC,5,3,{1:.17g}\n",
+    g.cards += std::format("ICIRC,5,1,{0:#.17g}\nICIRC,5,2,{1:#.17g}\nICIRC,5,3,{1:#.17g}\n",
                            t.current, -t.current / 2);
   }
   if (t.half) {
@@ -266,7 +266,7 @@ inline Axi travelling(const Tube &t, const Travel &v) {
   std::string stator = ",1,2";
   for (int k = 0; k < 3 * t.pitches; ++k)
     stator += std::format(",{}", 10 + k);
-  g.cards += std::format("ESET,40,PROP{}\nMOTION,1,40,{},TRANSLATE,{:.17g},{:.17g},{}\n",
+  g.cards += std::format("ESET,40,PROP{}\nMOTION,1,40,{},TRANSLATE,{:#.17g},{:#.17g},{}\n",
                          v.stator ? stator : ",4,5,6", cid, v.start, v.step, v.count);
   if (v.speed != 0)
     g.cards += std::format(",{:.17g}\n", v.speed);

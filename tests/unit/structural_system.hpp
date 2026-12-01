@@ -93,7 +93,7 @@ inline std::string hex_bar(int n) {
     for (int k = 0; k <= n; ++k)
         for (int j = 0; j <= n; ++j)
             for (int i = 0; i <= nx; ++i)
-                out << std::format("GRID,{},,{},{},{}\n", node(i, j, k), 4.0 * i / nx, double(j) / n, double(k) / n);
+                out << std::format("GRID,{},,{:#},{:#},{:#}\n", node(i, j, k), 4.0 * i / nx, double(j) / n, double(k) / n);
     int eid = 1;
     for (int k = 0; k < n; ++k)
         for (int j = 0; j < n; ++j)
@@ -116,7 +116,7 @@ inline std::string shell_sheet(int n) {
     out << kSteel;
     const auto node = [&](int i, int j) { return 1 + i + (n + 1) * j; };
     for (int j = 0; j <= n; ++j)
-        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{},{},0.\n", node(i, j), double(i) / n, double(j) / n);
+        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{:#},{:#},0.\n", node(i, j), double(i) / n, double(j) / n);
     int eid = 1;
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i)
@@ -136,7 +136,7 @@ inline std::string in_plane_sheet(int n) {
     out << kSteel;
     const auto node = [&](int i, int j) { return 1 + i + (n + 1) * j; };
     for (int j = 0; j <= n; ++j)
-        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{},{},0.\n", node(i, j), double(i) / n, double(j) / n);
+        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{:#},{:#},0.\n", node(i, j), double(i) / n, double(j) / n);
     int eid = 1;
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i)
@@ -156,7 +156,7 @@ inline std::string mixed_assembly(int n) {
     out << kSteel;
     const auto plate = [&](int i, int j) { return 1 + i + (n + 1) * j; };
     for (int j = 0; j <= n; ++j)
-        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{},{},0.\n", plate(i, j), 2.0 * i / n, 2.0 * j / n);
+        for (int i = 0; i <= n; ++i) out << std::format("GRID,{},,{:#},{:#},0.\n", plate(i, j), 2.0 * i / n, 2.0 * j / n);
     int eid = 1;
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i)
@@ -171,7 +171,7 @@ inline std::string mixed_assembly(int n) {
         for (int k = 0; k <= m; ++k)
             for (int j = 0; j <= m; ++j)
                 for (int i = 0; i <= m; ++i)
-                    out << std::format("GRID,{},,{},{},{}\n", node(i, j, k), .25 + b + .5 * i / m, .75 + .5 * j / m, .1 + .5 * k / m);
+                    out << std::format("GRID,{},,{:#},{:#},{:#}\n", node(i, j, k), .25 + b + .5 * i / m, .75 + .5 * j / m, .1 + .5 * k / m);
         for (int k = 0; k < m; ++k)
             for (int j = 0; j < m; ++j)
                 for (int i = 0; i < m; ++i)

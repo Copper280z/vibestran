@@ -11,6 +11,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+from common.bdf import real  # noqa: E402  (callers put tools/ on sys.path)
+
 BACKGROUND = "#0d1117"  # the field plots' dark background
 OUTLINE = "#c9d1d9"     # region outlines and light text on it
 COLORS = ["#e4572e", "#29335c", "#f3a712"]  # the curves' line colors, one per phase
@@ -22,7 +24,7 @@ STEEL_BH = [(0, 0), (.5, 60), (1.0, 120), (1.3, 250), (1.5, 800), (1.6, 1800),
 
 def tablebh(table_id, points=STEEL_BH):
     """Free-field TABLEBH card lines for (B, H) points."""
-    numbers = [f"{value:g}" for point in points for value in point] + ["ENDT"]
+    numbers = [real(value, 6) for point in points for value in point] + ["ENDT"]
     return [f"TABLEBH,{table_id}"] + ["," + ",".join(numbers[k:k + 8]) for k in range(0, len(numbers), 8)]
 
 
