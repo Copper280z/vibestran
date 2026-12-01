@@ -1681,7 +1681,17 @@ fields are volume averages. A boundary-contracted spanning tree removes the grad
 reduced curl-curl system is SPD for positive reluctivity. Nonlinear solves use
 the consistent material tangent, residual line search and, on failure, an
 eight-increment current continuation retry. Failure to meet the requested
-residual is an error, not a partial result.
+residual is a fatal message at the top of the F06 and exit code 5, as in the
+structural solutions. The last iterate at the full current is still written,
+never a continuation stage's, which is a solution of a different load, and
+no inductance follows from it. With no iterate at all (the first factorization
+failed) the subcase has no results and the others are still solved. A MOTION
+position that fails doesn't end the sweep: the fatal names it, the next position
+starts from the last good one, and a position with no iterate is left out of the
+tables, which also stops the back-EMF harmonics for that subcase, since its samples are
+no longer uniform. Under `THETA0 AUTO`, a no-load position that fails leaves the
+subcase with no results, since no current is known without it. A deck that can't
+start, such as an `MPROBE` outside the domain, is exit code 3 with no results.
 
 The tangent systems go through the structural solver backend (`--backend`).
 One factorization serves the whole run: its symbolic analysis is done once

@@ -576,6 +576,7 @@ CudaEigensolverBackend::solve(const Eigen::SparseMatrix<double> &K,
                               const Eigen::SparseMatrix<double> &M, int nd,
                               double sigma,
                               const FactorRatioCheckPolicy *) {
+  last_pivot_report_.reset();
   const int n = static_cast<int>(K.rows());
   if (n < 1)
     throw SolverError("CUDA eigensolver: system has no free DOFs");
@@ -700,6 +701,13 @@ CudaEigensolverBackend::solve(const Eigen::SparseMatrix<double> &K,
                      p_data->data, A_mat.mat, x_mat.mat,
                      b_mat.mat) != CUDSS_STATUS_SUCCESS)
       return false;
+    // A Cholesky of a matrix that is not positive definite still returns success: only
+    // CUDSS_DATA_INFO says so (see cuda_solver_backend.cu), and its solves are garbage.
+    int info = 0;
+    if (cudssDataGet(ctx_->cudss, p_data->data, CUDSS_DATA_INFO, &info, sizeof(info),
+                     nullptr) != CUDSS_STATUS_SUCCESS ||
+        info != 0)
+      return false;
 
     // Transfer ownership: all three must remain alive through SOLVE calls.
     cudss_A_mat = std::move(A_mat);
@@ -723,6 +731,10 @@ CudaEigensolverBackend::solve(const Eigen::SparseMatrix<double> &K,
   log_debug(
       "[cuda-eig] factorized C with " +
       std::string(working_mtype == CUDSS_MTYPE_SPD ? "SPD Cholesky" : "LU"));
+  // A Cholesky that held means no eigenvalue lies below sigma, which is the Sturm count. LU says
+  // nothing about the signs.
+  if (working_mtype == CUDSS_MTYPE_SPD)
+    last_pivot_report_ = PivotReport{};
 
   // Helper: single-RHS solve z = C^{-1} * b, reusing the factorization.
   // Updates b and x pointers via cudssMatrixSetValues (descriptors remain

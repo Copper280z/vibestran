@@ -13,6 +13,7 @@
 #include "core/types.hpp"
 #include "hilbert_system.hpp"
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 #ifdef HAVE_CUDA
@@ -496,6 +497,37 @@ TEST_F(CudaEigTest, EigenvaluesSortedAscending) {
 // We verify this for the lowest 4 modes: off-diagonal < 1e-5, diagonal ≈ 1.
 // Tolerance is 1e-5 (not tighter) because Lanczos Ritz vectors accumulate
 // small orthogonality drift from finite-precision arithmetic.
+
+// K - sigma M is indefinite, which cuDSS's Cholesky reports only through CUDSS_DATA_INFO. Taking
+// its status as success would solve with garbage.
+TEST_F(CudaEigTest, AnInteriorShiftFallsBackToLuAndFindsTheModesNearestIt) {
+    const int n = 30;
+    Eigen::SparseMatrix<double> K(n, n), M(n, n);
+    {
+        using T = Eigen::Triplet<double>;
+        std::vector<T> Kt, Mt;
+        for (int i = 0; i < n; ++i) {
+            Kt.emplace_back(i, i, 2.0);
+            if (i > 0) { Kt.emplace_back(i,i-1,-1.0); Kt.emplace_back(i-1,i,-1.0); }
+            Mt.emplace_back(i, i, 1.0);
+        }
+        K.setFromTriplets(Kt.begin(), Kt.end());
+        M.setFromTriplets(Mt.begin(), Mt.end());
+    }
+    const auto exact = [n](int k) {
+        return 2.0 - 2.0 * std::cos(k * std::numbers::pi / (n + 1));
+    };
+    auto pairs = backend_->solve(K, M, 2, 0.5 * (exact(5) + exact(6)));
+    ASSERT_EQ(pairs.size(), 2U);
+    EXPECT_NEAR(pairs[0].eigenvalue, exact(5), 1e-8);
+    EXPECT_NEAR(pairs[1].eigenvalue, exact(6), 1e-8);
+    EXPECT_FALSE(backend_->last_pivot_report().has_value());
+
+    // Below every eigenvalue the Cholesky holds, so nothing lies under the shift.
+    backend_->solve(K, M, 2, -0.01);
+    ASSERT_TRUE(backend_->last_pivot_report().has_value());
+    EXPECT_EQ(backend_->last_pivot_report()->negative_pivots, 0);
+}
 
 TEST_F(CudaEigTest, EigenvectorsMassNormalised) {
     const int n = 15;

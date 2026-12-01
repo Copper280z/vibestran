@@ -18,17 +18,17 @@ solver log, F06 path, and comparison message. Per-deck solver output is in
 
 ## Current Summary
 
-The suite contains 3,226 definitions. The current run has 1,634 final failure
+The suite contains 3,226 definitions. The current run has 1,635 final failure
 records:
 
 | Bucket | Failure records | Unique decks | Current disposition |
 |---|---:|---:|---|
 | `unsupported_input` | 862 | 147 | Requires unsupported cards, solution sequences, elements, or formulations |
-| `numerical_mismatch` | 597 | 218 | Result exists but differs from the reference or comparator expectation |
+| `numerical_mismatch` | 598 | 218 | Result exists but differs from the reference or comparator expectation |
 | `input_parse_error` | 141 | 12 | Parser rejects syntax or a card variant used by a valid deck |
 | `missing_result_data` | 30 | 8 | Solver completes but does not emit the requested result family |
 | `solver_model_error` | 4 | 1 | Parsed model is rejected by a geometry gate |
-| **Total** | **1,648** |  |  |
+| **Total** | **1,635** |  |  |
 
 CQUAD4 is the MITC4+/D continuum shell and CTRIA3 the MITC3+ shell (see
 `SHELL_REWRITE_PLAN.md` and `SHELL_BENCHMARKS.md`): six DOFs per grid,
@@ -663,3 +663,4 @@ most recent entry.
   and CPU PCG at 1,656, and CPU PCG's bulk counts don't move at all. Membrane-only CTRIA3
   no longer returns zeros, which its condensed bubble rotations caused by dividing by zero.
 - **The LDLᵀ library becomes the default CPU backend, and untrustworthy results are written under a fatal message (1,648 → 1,634 final failure records).** On the same code `--backend=cpu-eigen` (Accelerate LLT here) has 1,636, and no record fails on the library that passes on LLT. The two it fixes are `QX` values at 1e-14 in `shell force per length components`; 9 bulk records move by 1 to 21 bad values in either direction, all at round-off, on values already failing. The other 12 of the 14 come from writing results: 11 `quad8 no ...` decks pass `SC/1/DISPLACEMENTS ABSENT` because an empty K now writes an F06 with no displacements, where no F06 used to fail the record, and `NAS S30 AUTOSPC reaction forces` passes grid 10 TX. 51 decks exit 5: 39 have only CQUAD8 and so an empty K, and 12 have a genuine mechanism, including the two `BAILOUT default` bar decks and the `solid` one, while their `BAILOUT -1` versions exit 0. Their `SC/1/DISPLACEMENTS ABSENT` records still fail, since the results are now written under the fatal message by design. `test.py` now fails a record when the solver exits nonzero with nothing to compare, and classifies an empty K as writing no results, so the buckets keep their meaning.
+- **SOL 103 moves to the LDLᵀ library, with a default shift from the model and checks on its modes (1,634 → 1,635).** Compared by deck, filter and type the same 1,634 records fail, plus one: the rigid mode of `V30 Beam MPC on constrained dof` measures 2.017e-5 Hz against 0 ± 2e-5 Hz, which is rounding (λ = 1.6e-8 beside 1.4e5 for mode 2), on a deck already failing on modes 2 to 6. 2 `V30 beam released dof` ratio records only print different numbers, on a degenerate pair. 37 of the suite's 61 modal decks run, and the other 24 stop at exit 3 on `METHOD` with `EIG`/no `EIGRL`, as before. On those 37 no check fires. The Sturm count is read from the factorization Lanczos made, so with the default shift it only shows that nothing lies below the shift. A trial count above the highest mode, dropped for its cost (one or two more factorizations), confirmed every mode on those 37 on the library and on `--backend=cpu-eigen`. The default shift goes from −1 to 1e-10 of the median K_ii/M_ii. MAGSTAT moves to the same semantics; the suite has no MAGSTAT decks.

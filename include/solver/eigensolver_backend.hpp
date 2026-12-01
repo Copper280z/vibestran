@@ -5,6 +5,7 @@
 // Mirrors SolverBackend to allow future GPU eigensolver backends.
 
 #include "core/notices.hpp"
+#include "solver/solver_backend.hpp"
 #include <Eigen/SparseCore>
 #include <string>
 #include <utility>
@@ -75,13 +76,29 @@ public:
     /// Warnings about how solves were done, for the F06 (see SolverBackend).
     [[nodiscard]] Notices& notices() noexcept { return notices_; }
 
+    /// The pivots of the last factorization of K - sigma M, where the backend can see them.
+    [[nodiscard]] virtual std::optional<PivotReport> last_pivot_report() const { return std::nullopt; }
+
 private:
     Notices notices_;
+};
+
+/// A symmetric matrix stored as its lower triangle, in the form factor() takes.
+[[nodiscard]] SparseMatrixBuilder::CsrData lower_csr(const Eigen::SparseMatrix<double>& lower);
+
+/// The factorization of K - sigma M under a CPU shift-invert Lanczos.
+enum class ShiftInvertFactorization {
+    Ldlt,  ///< The vendored LDL^T library, on every platform.
+    Eigen, ///< Accelerate on macOS, CHOLMOD where available, otherwise Eigen's simplicial LDL^T.
 };
 
 /// CPU implementation using Spectra (shift-and-invert Lanczos).
 class SpectraEigensolverBackend : public EigensolverBackend {
 public:
+    explicit SpectraEigensolverBackend(
+        ShiftInvertFactorization factorization = ShiftInvertFactorization::Ldlt)
+        : factorization_(factorization) {}
+
     [[nodiscard]] std::vector<EigenPair> solve(
         const Eigen::SparseMatrix<double>& K,
         const Eigen::SparseMatrix<double>& M,
@@ -89,6 +106,8 @@ public:
         const FactorRatioCheckPolicy* factor_ratio_policy = nullptr) override;
 
     [[nodiscard]] std::string name() const override {
+        if (factorization_ == ShiftInvertFactorization::Ldlt)
+            return "Spectra + LDL^T library (CPU shift-invert Lanczos)";
 #if defined(HAVE_ACCELERATE)
         return "Spectra + Apple Accelerate (CPU shift-invert Lanczos)";
 #elif defined(EIGEN_CHOLMOD_SUPPORT)
@@ -99,9 +118,19 @@ public:
     }
 
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> details() const override {
-        return {{"Method", "shift-invert Lanczos (Spectra), sparse LL^T or LDL^T of K - sigma M"},
+        return {{"Method", factorization_ == ShiftInvertFactorization::Ldlt
+                               ? "shift-invert Lanczos (Spectra), sparse LDL^T of K - sigma M"
+                               : "shift-invert Lanczos (Spectra), sparse LL^T or LDL^T of K - sigma M"},
                 {"Precision", "fp64"}};
     }
+
+    [[nodiscard]] std::optional<PivotReport> last_pivot_report() const override {
+        return last_pivot_report_;
+    }
+
+private:
+    ShiftInvertFactorization factorization_;
+    std::optional<PivotReport> last_pivot_report_;
 };
 
 } // namespace vibestran

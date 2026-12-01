@@ -7,6 +7,7 @@
 #include "magnetic/air_gap.hpp"
 #include "magnetic/motion.hpp"
 #include "magnetic/solver.hpp"
+#include "solver/solver_backend.hpp"
 #include "machine_deck.hpp"
 #include "../../src/magnetic/diffusion.hpp"
 #ifdef VIBESTRAN_HAS_HDF5
@@ -19,6 +20,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -1091,6 +1094,155 @@ TEST(Motion, ResultsHoldEveryPositionAndTheFieldsAreATimeSeries) {
   std::filesystem::remove_all(directory);
 #else
   GTEST_SKIP() << "MAGSTAT results need HDF5";
+#endif
+}
+
+namespace {
+// The CPU direct backend, failing the factorizations whose count `fails` picks.
+class FailingFactor final : public vibestran::LinearFactor {
+public:
+  FailingFactor(std::unique_ptr<vibestran::LinearFactor> inner, int &count, std::function<bool(int)> fails)
+      : inner_(std::move(inner)), count_(count), fails_(std::move(fails)) {}
+  int size() const noexcept override { return inner_->size(); }
+  vibestran::Status refactor(const vibestran::SparseMatrixBuilder::CsrData &K) override {
+    if (fails_(count_++))
+      return vibestran::Error{"the factorization stopped"};
+    return inner_->refactor(K);
+  }
+  vibestran::Result<std::vector<double>> solve(std::span<const double> B, int nrhs) override {
+    return inner_->solve(B, nrhs);
+  }
+  std::string_view method() const noexcept override { return inner_->method(); }
+  vibestran::FactorStats stats() const noexcept override { return inner_->stats(); }
+
+private:
+  std::unique_ptr<vibestran::LinearFactor> inner_;
+  int &count_;
+  std::function<bool(int)> fails_;
+};
+
+class FailingBackend final : public vibestran::SolverBackend {
+public:
+  explicit FailingBackend(std::function<bool(int)> fails) : fails_(std::move(fails)) {}
+  std::vector<double> solve(const vibestran::SparseMatrixBuilder::CsrData &K, const std::vector<double> &F,
+                            const vibestran::FactorRatioCheckPolicy *p) override {
+    return inner_.solve(K, F, p);
+  }
+  std::string_view name() const noexcept override { return "failing"; }
+  vibestran::Result<std::unique_ptr<vibestran::LinearFactor>>
+  factor(const vibestran::SparseMatrixBuilder::CsrData &K, const vibestran::FactorOptions &options) override {
+    if (fails_(count_++))
+      return vibestran::Error{"the factorization stopped"};
+    auto made = inner_.factor(K, options);
+    if (auto *e = std::get_if<vibestran::Error>(&made))
+      return *e;
+    return std::unique_ptr<vibestran::LinearFactor>(std::make_unique<FailingFactor>(
+        std::get<std::unique_ptr<vibestran::LinearFactor>>(std::move(made)), count_, fails_));
+  }
+  int count() const { return count_; }
+
+private:
+  int count_{0};
+  std::function<bool(int)> fails_;
+  vibestran::LdltSolverBackend inner_;
+};
+
+Model four_position_machine(bool saturating) {
+  Machine g;
+  g.stator_div = 60;
+  g.rotor_div = 40;
+  g.rotor_property = 2;
+  g.stator_property = 3;
+  g.cards = magnetized_rotor(1.1) + stator_iron(saturating) + probes() + rotor_motion(0, 10, 4);
+  auto m = model(g);
+  wind(m, 40, .3);
+  m.subcases = {subcase(1, 1, 1)};
+  m.subcases[0].steps = true;
+  return m;
+}
+} // namespace
+
+TEST(Motion, AFailedPositionIsNamedAndTheSweepGoesOnWithoutIt) {
+  const auto m = four_position_machine(false);
+  FailingBackend counting([](int) { return false; });
+  const auto clean = solve(m, counting);
+  ASSERT_TRUE(std::holds_alternative<Results>(clean));
+  const auto &all = std::get<Results>(clean).cases.at(0).steps;
+  ASSERT_EQ(all.size(), 4U);
+  const int per_position = counting.count() / 4;
+
+  // Every factorization of the second position fails: the warm start's and then the cold one's.
+  FailingBackend backend([&](int count) {
+    return count >= per_position && count < per_position + 2;
+  });
+  const auto swept = solve(m, backend);
+  ASSERT_TRUE(std::holds_alternative<Results>(swept));
+  const auto &results = std::get<Results>(swept);
+  ASSERT_EQ(results.summary.fatals.size(), 1U);
+  EXPECT_NE(results.summary.fatals[0].find("MOTION 1 at 10 degrees"), std::string::npos)
+      << results.summary.fatals[0];
+  EXPECT_NE(results.summary.fatals[0].find("no results"), std::string::npos) << results.summary.fatals[0];
+  const auto &steps = results.cases.at(0).steps;
+  ASSERT_EQ(steps.size(), 3U);
+  EXPECT_EQ(steps[0].position, 0);
+  EXPECT_EQ(steps[1].position, 20);
+  EXPECT_EQ(steps[2].position, 30);
+  // The positions after the gap are the same equilibria, reached from the last good one.
+  EXPECT_NEAR(steps[0].torque, all[0].torque, 1e-9 * std::abs(all[0].torque) + 1e-12);
+  EXPECT_NEAR(steps[1].torque, all[2].torque, 1e-7 * std::abs(all[2].torque) + 1e-9);
+  EXPECT_NEAR(steps[2].torque, all[3].torque, 1e-7 * std::abs(all[3].torque) + 1e-9);
+#ifdef VIBESTRAN_HAS_HDF5
+  using namespace vibestran::test;
+  const auto directory = std::filesystem::temp_directory_path() / "vibestran_motion_fatal";
+  std::filesystem::create_directories(directory);
+  ASSERT_FALSE(write_results(m, results, directory / "gap.F06").has_value());
+  const auto file = directory / "gap.mag.vtkhdf";
+  EXPECT_EQ(h5_table(file, "/MAGSTAT/subcases/1/positions_deg").values, (std::vector<double>{0, 20, 30}));
+  EXPECT_EQ(h5_attribute(file, "/MAGSTAT/subcases/1", "positions"), 3);
+#endif
+}
+
+TEST(Motion, EveryPositionFailingLeavesNoFieldsAndAReadableFile) {
+  auto m = four_position_machine(false);
+  FailingBackend backend([](int) { return true; });
+  const auto swept = solve(m, backend);
+  ASSERT_TRUE(std::holds_alternative<Results>(swept));
+  const auto &results = std::get<Results>(swept);
+  EXPECT_EQ(results.summary.fatals.size(), 4U);
+  EXPECT_FALSE(results.cases.at(0).has_results);
+#ifdef VIBESTRAN_HAS_HDF5
+  using namespace vibestran::test;
+  const auto directory = std::filesystem::temp_directory_path() / "vibestran_motion_fatal";
+  std::filesystem::create_directories(directory);
+  ASSERT_FALSE(write_results(m, results, directory / "none.F06").has_value());
+  const auto file = directory / "none.mag.vtkhdf";
+  EXPECT_TRUE(h5_exists(file, "/MAGSTAT/subcases/1"));
+  EXPECT_FALSE(h5_exists(file, "/VTKHDF/SUBCASE_1"));
+#endif
+}
+
+TEST(Motion, NewtonStoppingAtEveryPositionKeepsEachIterateUnderItsOwnFatal) {
+  auto m = four_position_machine(true);
+  m.options.max_iterations = 1;
+  const auto swept = solve(m);
+  ASSERT_TRUE(std::holds_alternative<Results>(swept));
+  const auto &results = std::get<Results>(swept);
+  ASSERT_EQ(results.summary.fatals.size(), 4U);
+  for (const auto *position : {"at 0 degrees", "at 10 degrees", "at 20 degrees", "at 30 degrees"})
+    EXPECT_TRUE(std::ranges::any_of(results.summary.fatals, [&](const std::string &fatal) {
+      return fatal.find(position) != std::string::npos && fatal.find("last iterate") != std::string::npos;
+    })) << position;
+  const auto &steps = results.cases.at(0).steps;
+  ASSERT_EQ(steps.size(), 4U);
+  for (const auto &step : steps) {
+    EXPECT_GT(step.residual, m.options.nonlinear_tolerance);
+    EXPECT_TRUE(std::isfinite(step.torque));
+    EXPECT_TRUE(step.circuit_inductance.array().isNaN().all());
+  }
+#ifdef VIBESTRAN_HAS_HDF5
+  const auto directory = std::filesystem::temp_directory_path() / "vibestran_motion_fatal";
+  std::filesystem::create_directories(directory);
+  EXPECT_FALSE(write_results(m, results, directory / "iterates.F06").has_value());
 #endif
 }
 

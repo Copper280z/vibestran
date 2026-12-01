@@ -142,6 +142,47 @@ TEST(Drive, TransientPrescribedCurrentsRecoverTheStaticSweepWithoutConductivity)
   }
 }
 
+TEST(Drive, AFailedAlignmentIsASubcaseFatalAndAStoppedPositionLeavesItsInductancesUnavailable) {
+  // THETA0 AUTO from positions that didn't converge would misplace every current after them,
+  // so there is nothing to solve. A subcase with its THETA0 given goes on, with no inductance.
+  ThreePhase t;
+  t.iron = true;
+  t.cards = motion_card(0, 15, 3) + drive_card(20, 30);
+  t.control = "MOTION = 1\nDRIVE = 10\nLDQ = APPARENT\n";
+  auto automatic = three_phase(t);
+  automatic.options.max_iterations = 1;
+  const auto failed = solve(automatic);
+  ASSERT_TRUE(std::holds_alternative<Results>(failed));
+  const auto &none = std::get<Results>(failed);
+  ASSERT_EQ(none.summary.fatals.size(), 1U);
+  EXPECT_NE(none.summary.fatals[0].find("THETA0 AUTO"), std::string::npos) << none.summary.fatals[0];
+  EXPECT_NE(none.summary.fatals[0].find("Newton did not converge"), std::string::npos)
+      << none.summary.fatals[0];
+  EXPECT_FALSE(none.cases.at(0).has_results);
+
+  ThreePhase given = t;
+  given.cards = motion_card(0, 15, 3) + drive_card(20, 30, "12.5");
+  auto fixed = three_phase(given);
+  fixed.options.max_iterations = 1;
+  const auto stopped = solve(fixed);
+  ASSERT_TRUE(std::holds_alternative<Results>(stopped));
+  const auto &iterates = std::get<Results>(stopped);
+  EXPECT_EQ(iterates.summary.fatals.size(), 3U);
+  const auto &steps = iterates.cases.at(0).steps;
+  ASSERT_EQ(steps.size(), 3U);
+  for (const auto &step : steps) {
+    ASSERT_TRUE(step.drive.has_value());
+    EXPECT_TRUE(step.drive->linkage.allFinite());
+    EXPECT_TRUE(step.drive->incremental.array().isNaN().all());
+  }
+#ifdef VIBESTRAN_HAS_HDF5
+  const auto directory = std::filesystem::temp_directory_path() / "vibestran_drive_fatal";
+  std::filesystem::create_directories(directory);
+  EXPECT_FALSE(write_results(automatic, none, directory / "none.F06").has_value());
+  EXPECT_FALSE(write_results(fixed, iterates, directory / "iterates.F06").has_value());
+#endif
+}
+
 TEST(Drive, PhaseCurrentsParkTransformAndFit) {
   // SINE: the Park transform of the phase currents is (-I sin gamma,
   // I cos gamma) at every electrical angle, and the currents sum to zero.

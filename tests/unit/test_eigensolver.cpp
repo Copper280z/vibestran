@@ -5,9 +5,12 @@
 
 #include <Eigen/Sparse>
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -48,12 +51,67 @@ Eigen::SparseMatrix<double> lower_triangle_only(
 } // namespace
 
 TEST(SpectraEigensolverBackend, NameIdentifiesUnderlyingDirectSolver) {
-    const auto name = vibestran::SpectraEigensolverBackend{}.name();
+    EXPECT_NE(vibestran::SpectraEigensolverBackend{}.name().find("LDL^T library"),
+              std::string_view::npos);
+    const auto name =
+        vibestran::SpectraEigensolverBackend{vibestran::ShiftInvertFactorization::Eigen}.name();
     const bool is_accel = name.find("Accelerate") != std::string_view::npos;
     const bool is_cholmod = name.find("CHOLMOD") != std::string_view::npos;
     const bool is_eigen = name.find("Eigen") != std::string_view::npos;
     EXPECT_TRUE(is_accel || is_cholmod || is_eigen)
         << "Unexpected backend name: " << name;
+}
+
+// Sylvester's law of inertia: K - sigma M has as many negative pivots as there are eigenvalues
+// below sigma. At sigma = 2 the whole diagonal of K - sigma M is exactly zero, so every pivot
+// there has to be 2 x 2. An even n keeps every eigenvalue off 2.
+TEST(ShiftMatrixInertia, NegativePivotsCountTheEigenvaluesBelowTheShift) {
+    constexpr int n = 20;
+    const Eigen::SparseMatrix<double> K = make_tridiagonal_stiffness(n);
+    const Eigen::SparseMatrix<double> I = make_diagonal_mass(n, 1.0, 0.0);
+    std::vector<double> eigenvalues;
+    for (int k = 1; k <= n; ++k)
+        eigenvalues.push_back(2.0 - 2.0 * std::cos(k * std::numbers::pi / (n + 1)));
+    for (const double shift : {-1.0, 0.01, 0.5, 1.3, 2.0, 2.9, 3.99, 5.0}) {
+        SCOPED_TRACE(shift);
+        const Eigen::SparseMatrix<double> matrix = K - shift * I;
+        const Eigen::SparseMatrix<double> lower = matrix.triangularView<Eigen::Lower>();
+        const auto expected = std::ranges::count_if(eigenvalues, [shift](double e) { return e < shift; });
+        for (const bool indefinite : {false, true}) {
+            vibestran::FactorOptions options;
+            options.indefinite = indefinite;
+            vibestran::LdltSolverBackend library;
+            auto factor = library.factor(vibestran::lower_csr(lower), options);
+            ASSERT_TRUE(std::holds_alternative<std::unique_ptr<vibestran::LinearFactor>>(factor));
+            const auto pivots = std::get<std::unique_ptr<vibestran::LinearFactor>>(factor)->pivot_report();
+            ASSERT_TRUE(pivots.has_value());
+            EXPECT_EQ(pivots->negative_pivots, expected);
+            EXPECT_TRUE(pivots->held_rows.empty());
+        }
+    }
+}
+
+TEST(SpectraEigensolverBackend, TheFactorizationsFindTheSameModesAcrossAnInteriorShift) {
+    using vibestran::ShiftInvertFactorization;
+    // Massless rotations, and a shift between modes 2 and 3 that leaves K - sigma M indefinite.
+    const auto beam = vibestran::test::make_lumped_beam_problem(24);
+    const double sigma = 0.5 * (beam.reference_eigenvalues(1) + beam.reference_eigenvalues(2));
+    vibestran::SpectraEigensolverBackend library{ShiftInvertFactorization::Ldlt};
+    vibestran::SpectraEigensolverBackend other{ShiftInvertFactorization::Eigen};
+    const auto a = library.solve(beam.K, beam.M, 4, sigma);
+    const auto b = other.solve(beam.K, beam.M, 4, sigma);
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t mode = 0; mode < a.size(); ++mode) {
+        EXPECT_NEAR(a[mode].eigenvalue, b[mode].eigenvalue, 1e-8 * std::abs(b[mode].eigenvalue));
+        EXPECT_NEAR(a[mode].eigenvalue, beam.reference_eigenvalues(static_cast<Eigen::Index>(mode)),
+                    1e-8 * beam.reference_eigenvalues(static_cast<Eigen::Index>(mode)));
+    }
+    // Being indefinite is what the shift asks for: it takes no warning, and the two modes
+    // under it show up as the negative pivots.
+    EXPECT_TRUE(library.notices().take().empty());
+    ASSERT_TRUE(library.last_pivot_report().has_value());
+    EXPECT_EQ(library.last_pivot_report()->negative_pivots, 2);
+    EXPECT_FALSE(other.last_pivot_report().has_value());
 }
 
 TEST(SpectraEigensolverBackend, TridiagonalAnalyticalEigenvaluesMatch) {

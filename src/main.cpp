@@ -395,7 +395,7 @@ int main(int argc, const char *argv[]) {
       auto magnetic = vibestran::magnetic::is_magnetic_deck(bdf_path);
       if (auto* error = std::get_if<vibestran::Error>(&magnetic)) {
         spdlog::error("{}", error->message);
-        return 1;
+        return 2;
       }
       if (std::get<bool>(magnetic)) {
         if (force_refine || force_checkmode_lenient || skip_quality_checks || !dump_prefix.empty()) {
@@ -409,7 +409,7 @@ int main(int argc, const char *argv[]) {
         auto parsed = vibestran::magnetic::parse_file(bdf_path);
         if (auto* error = std::get_if<vibestran::Error>(&parsed)) {
           spdlog::error("{}", error->message);
-          return 1;
+          return 2;
         }
         const auto& magnetic_model = std::get<vibestran::magnetic::Model>(parsed);
         spdlog::info("{}: {} elements, {} winding regions, {} wire segments",
@@ -423,12 +423,12 @@ int main(int argc, const char *argv[]) {
         auto solved = vibestran::magnetic::solve(magnetic_model, *backend);
         if (auto* error = std::get_if<vibestran::Error>(&solved)) {
           spdlog::error("{}", error->message);
-          return 1;
+          return 3;
         }
         const auto& results = std::get<vibestran::magnetic::Results>(solved);
         if (auto error = vibestran::magnetic::write_results(magnetic_model, results, f06_path, stamp())) {
           spdlog::error("{}", error->message);
-          return 1;
+          return 4;
         }
         for (const auto& result : results.cases)
           if (!result.has_results)
@@ -449,8 +449,7 @@ int main(int argc, const char *argv[]) {
                          result.id, result.steps.size(), result.residual,
                          result.extrapolated ? " (BH extrapolated)" : "");
         spdlog::info("Wrote magnetic F06 and VTKHDF results: {}", f06_path.string());
-        return magnetic_model.options.transient || magnetic_model.options.harmonic
-                   ? exit_code_of(results.summary) : 0;
+        return exit_code_of(results.summary);
       }
     }
     vibestran::Model model = (ext == ".inp")
@@ -598,7 +597,7 @@ int main(int argc, const char *argv[]) {
       // CUDA (cuda / cuda-pcg): use the GPU shift-invert Lanczos eigensolver
       //   when the CUDA eigensolver was compiled in; error otherwise.
       // Vulkan: not supported for modal analysis.
-      // CPU / Auto: use Spectra.
+      // CPU / Auto: Spectra over the LDL^T library; cpu-eigen: over Accelerate or CHOLMOD.
       std::unique_ptr<vibestran::EigensolverBackend> eig_backend;
 
       if (backend_choice == BackendChoice::Cuda ||
@@ -626,7 +625,10 @@ int main(int argc, const char *argv[]) {
                       "analysis; use --backend=cuda or --backend=cpu");
         return 1;
       } else {
-        eig_backend = std::make_unique<vibestran::SpectraEigensolverBackend>();
+        eig_backend = std::make_unique<vibestran::SpectraEigensolverBackend>(
+            backend_choice == BackendChoice::CpuEigen
+                ? vibestran::ShiftInvertFactorization::Eigen
+                : vibestran::ShiftInvertFactorization::Ldlt);
       }
 
       spdlog::info("Solving with: {}", eig_backend->name());
@@ -643,6 +645,7 @@ int main(int argc, const char *argv[]) {
 
       vibestran::Op2Writer::write_modal(modal_results, model, op2_path);
       spdlog::info("OP2 written: {}", op2_path.string());
+      exit_code = exit_code_of(modal_results.summary);
 
     } else {
       // ── SOL 101 Linear Static ────────────────────────────────────────────

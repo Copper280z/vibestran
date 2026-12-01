@@ -2,8 +2,10 @@
 #include "solver/solver_backend.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <gtest/gtest.h>
 #include <map>
 #include <numbers>
@@ -580,7 +582,20 @@ TEST(MagneticSolve, PermanentMagnetAndNonconvergenceErrors) {
       e.property = 2;
   }
   model.options.max_iterations = 1;
-  EXPECT_TRUE(std::holds_alternative<Error>(solve(model)));
+  const auto unconverged = solve(model);
+  ASSERT_TRUE(std::holds_alternative<Results>(unconverged)) << error_of(unconverged);
+  const auto &results = std::get<Results>(unconverged);
+  ASSERT_EQ(results.summary.fatals.size(), 1U);
+  EXPECT_NE(results.summary.fatals[0].find("Newton did not converge"), std::string::npos)
+      << results.summary.fatals[0];
+  // The iterate is reported as what it is: past the tolerance, and no inductance follows from it.
+  const auto &last = results.cases.at(0);
+  EXPECT_TRUE(last.has_results);
+  EXPECT_EQ(last.iterations, 1);
+  EXPECT_GT(last.residual, model.options.nonlinear_tolerance);
+  EXPECT_TRUE(last.potential.allFinite());
+  EXPECT_FALSE(last.potential.isZero());
+  EXPECT_TRUE(last.differential_inductance.array().isNaN().all());
 }
 
 TEST(MagneticCurrent, ClosedVolumetricCoilCutAndTurnScaling) {
@@ -2748,12 +2763,22 @@ TEST(MagneticNonlinear,
     RecordProperty(planar ? "planar_continuation_iterations"
                           : "solid_continuation_iterations",
                    continued.iterations);
+    // A failed stage is never reported as the solution: what stands is an iterate at the full
+    // current, under a fatal message that says how far continuation got.
     model.options.max_iterations = 1;
     const auto failed = solve(model);
-    ASSERT_TRUE(std::holds_alternative<Error>(failed));
-    EXPECT_NE(error_of(failed).find("continuation stage"), std::string::npos);
-    EXPECT_NE(error_of(failed).find("Newton did not converge"),
-              std::string::npos);
+    ASSERT_TRUE(std::holds_alternative<Results>(failed)) << error_of(failed);
+    const auto &failure = std::get<Results>(failed);
+    ASSERT_EQ(failure.summary.fatals.size(), 1U);
+    EXPECT_NE(failure.summary.fatals[0].find("continuation stage"), std::string::npos)
+        << failure.summary.fatals[0];
+    EXPECT_NE(failure.summary.fatals[0].find("Newton did not converge"), std::string::npos)
+        << failure.summary.fatals[0];
+    const auto &stopped = failure.cases.at(0);
+    EXPECT_TRUE(stopped.has_results);
+    EXPECT_GT(stopped.residual, model.options.nonlinear_tolerance);
+    for (size_t i = 0; i < amplitudes.size(); ++i)
+      EXPECT_DOUBLE_EQ(stopped.circuits[i].current, amplitudes[i]);
   }
 }
 
@@ -3783,8 +3808,126 @@ TEST(MagneticBackend, BackendThatCannotPromiseSpdIsRefused) {
   loop(model);
   FallbackBackend backend;
   const auto solved = solve(model, backend);
-  ASSERT_TRUE(std::holds_alternative<Error>(solved));
-  const std::string message = error_of(solved);
+  ASSERT_TRUE(std::holds_alternative<Results>(solved)) << error_of(solved);
+  const auto &results = std::get<Results>(solved);
+  ASSERT_EQ(results.summary.fatals.size(), 1U);
+  const std::string &message = results.summary.fatals[0];
   EXPECT_NE(message.find("lu-fallback"), std::string::npos) << message;
   EXPECT_NE(message.find("positive definite"), std::string::npos) << message;
+  EXPECT_FALSE(results.cases.at(0).has_results);
+}
+
+namespace {
+// The CPU direct backend, failing the factorizations whose count `fails` picks.
+class FailingFactor final : public LinearFactor {
+public:
+  FailingFactor(std::unique_ptr<LinearFactor> inner, int &count, std::function<bool(int)> fails)
+      : inner_(std::move(inner)), count_(count), fails_(std::move(fails)) {}
+  int size() const noexcept override { return inner_->size(); }
+  vibestran::Status refactor(const CsrData &K) override {
+    if (fails_(count_++))
+      return Error{"the factorization stopped"};
+    return inner_->refactor(K);
+  }
+  vibestran::Result<std::vector<double>> solve(std::span<const double> B, int nrhs) override {
+    return inner_->solve(B, nrhs);
+  }
+  std::string_view method() const noexcept override { return inner_->method(); }
+  FactorStats stats() const noexcept override { return inner_->stats(); }
+
+private:
+  std::unique_ptr<LinearFactor> inner_;
+  int &count_;
+  std::function<bool(int)> fails_;
+};
+
+class FailingBackend final : public SolverBackend {
+public:
+  explicit FailingBackend(std::function<bool(int)> fails) : fails_(std::move(fails)) {}
+  std::vector<double> solve(const CsrData &K, const std::vector<double> &F,
+                            const vibestran::FactorRatioCheckPolicy *p) override {
+    return inner_.solve(K, F, p);
+  }
+  std::string_view name() const noexcept override { return "failing"; }
+  vibestran::Result<std::unique_ptr<LinearFactor>>
+  factor(const CsrData &K, const FactorOptions &options) override {
+    if (fails_(count_++))
+      return Error{"the factorization stopped"};
+    auto made = inner_.factor(K, options);
+    if (auto *e = std::get_if<Error>(&made))
+      return *e;
+    return std::unique_ptr<LinearFactor>(std::make_unique<FailingFactor>(
+        std::get<std::unique_ptr<LinearFactor>>(std::move(made)), count_, fails_));
+  }
+
+private:
+  int count_{0};
+  std::function<bool(int)> fails_;
+  vibestran::LdltSolverBackend inner_;
+};
+} // namespace
+
+TEST(MagneticFatal, AFailedSubcaseEndsThereAndTheOthersAreSolvedAndWritten) {
+  auto model = box(3);
+  loop(model);
+  model.subcases = {{.id = 1, .load = 1}, {.id = 2, .load = 1}};
+  const auto clean = solve(model);
+  ASSERT_TRUE(std::holds_alternative<Results>(clean)) << error_of(clean);
+  EXPECT_TRUE(std::get<Results>(clean).summary.fatals.empty());
+
+  // The first subcase's only factorization fails, before Newton takes a step.
+  FailingBackend backend([](int count) { return count == 0; });
+  const auto solved = solve(model, backend);
+  ASSERT_TRUE(std::holds_alternative<Results>(solved)) << error_of(solved);
+  const auto &results = std::get<Results>(solved);
+  ASSERT_EQ(results.summary.fatals.size(), 1U);
+  EXPECT_NE(results.summary.fatals[0].find("Subcase 1: "), std::string::npos) << results.summary.fatals[0];
+  EXPECT_NE(results.summary.fatals[0].find("the factorization stopped"), std::string::npos)
+      << results.summary.fatals[0];
+  ASSERT_EQ(results.cases.size(), 2U);
+  EXPECT_FALSE(results.cases[0].has_results);
+  EXPECT_EQ(results.cases[0].potential.size(), 0);
+  ASSERT_TRUE(results.cases[1].has_results);
+  const double energy = std::get<Results>(clean).cases[1].energy;
+  EXPECT_NEAR(results.cases[1].energy, energy, 1e-10 * std::abs(energy));
+#ifdef VIBESTRAN_HAS_HDF5
+  const auto directory = std::filesystem::temp_directory_path() / "vibestran_magnetic_fatal";
+  std::filesystem::create_directories(directory);
+  ASSERT_FALSE(write_results(model, results, directory / "failed.F06").has_value());
+  const auto file = directory / "failed.mag.vtkhdf";
+  EXPECT_FALSE(h5_exists(file, "/VTKHDF/SUBCASE_1"));
+  EXPECT_TRUE(h5_exists(file, "/VTKHDF/SUBCASE_2"));
+  EXPECT_TRUE(h5_exists(file, "/MAGSTAT/subcases/1"));
+  EXPECT_FALSE(h5_exists(file, "/MAGSTAT/subcases/1/sources"));
+  EXPECT_DOUBLE_EQ(h5_attribute(file, "/MAGSTAT/subcases/2", "energy_J"), results.cases[1].energy);
+  std::ifstream report(directory / "failed.F06");
+  std::stringstream text;
+  text << report.rdbuf();
+  const auto fatal = text.str().find("*** FATAL: Subcase 1:");
+  ASSERT_NE(fatal, std::string::npos);
+  EXPECT_LT(fatal, text.str().find(" BUILD"));
+  EXPECT_NE(text.str().find("No results: "), std::string::npos);
+#endif
+}
+
+TEST(MagneticFatal, AnInductanceThatFailsLeavesTheConvergedFieldStanding) {
+  auto model = box(3);
+  loop(model);
+  const auto clean = solve(model);
+  ASSERT_TRUE(std::holds_alternative<Results>(clean)) << error_of(clean);
+  const auto &good = std::get<Results>(clean).cases.at(0);
+  // A linear deck: factorization 0 takes Newton's step, factorization 1 the inductances'.
+  ASSERT_EQ(good.iterations, 1);
+  FailingBackend backend([](int count) { return count == 1; });
+  const auto solved = solve(model, backend);
+  ASSERT_TRUE(std::holds_alternative<Results>(solved)) << error_of(solved);
+  const auto &results = std::get<Results>(solved);
+  ASSERT_EQ(results.summary.fatals.size(), 1U);
+  EXPECT_NE(results.summary.fatals[0].find("Differential inductance factorization failed"),
+            std::string::npos) << results.summary.fatals[0];
+  const auto &field = results.cases.at(0);
+  EXPECT_TRUE(field.has_results);
+  EXPECT_NEAR(field.energy, good.energy, 1e-12 * std::abs(good.energy));
+  EXPECT_TRUE((field.potential - good.potential).isZero(1e-12 * good.potential.norm()));
+  EXPECT_TRUE(field.differential_inductance.array().isNaN().all());
 }

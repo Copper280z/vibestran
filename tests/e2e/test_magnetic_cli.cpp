@@ -180,7 +180,7 @@ TEST_F(MagneticCli, TransientReportsSettledBrakingAndDecimatesOnlyFields) {
 TEST_F(MagneticCli, TransientRejectsStaticMotionControlsAndReportsUnsettledRuns) {
   const auto deck = generate("magnetic_planar.py", "transient");
   solve("invalid", replace_all(deck, "ROTATE,0.", "ROTATE,0.,1.,2"), false);
-  EXPECT_NE(exit_code, 0);
+  EXPECT_EQ(exit_code, 2);
   EXPECT_NE(log.find("blank STEP and COUNT"), std::string::npos);
 
   // High conductivity makes the initial equilibrium a poor approximation to
@@ -317,6 +317,32 @@ TEST_F(MagneticCli, PlanarElementsCarryDimensionDepthAndPotential) {
                   1e-12)
           << "point " << i;
   }
+}
+
+TEST_F(MagneticCli, ExitCodesAreThoseOfTheStructuralSolutions) {
+  const auto steel = replace_all(generate("magnetic_3d.py", "uniform --n 3 --extent 2 --element hex"),
+                                 "MATMAG,1,1", "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
+  solve("converges", steel);
+  EXPECT_EQ(exit_code, 0);
+  EXPECT_EQ(read(directory() / "converges.F06").find("FATAL"), std::string::npos);
+
+  // A tolerance rounding can't reach: Newton's iterate is written under a fatal message.
+  const auto file = solve("stopped", replace_all(steel, "BEGIN BULK", "BEGIN BULK\nPARAM,MAGTOL,1.-30"), false);
+  EXPECT_EQ(exit_code, 5) << log;
+  const std::string f06 = read(directory() / "stopped.F06");
+  const auto fatal = f06.find("*** FATAL: Subcase 1:");
+  ASSERT_NE(fatal, std::string::npos) << f06.substr(0, 400);
+  EXPECT_LT(fatal, f06.find("\n BUILD\n"));
+  EXPECT_NE(f06.find("Magnetic Newton"), std::string::npos);
+  EXPECT_NE(f06.find("Energy (J):"), std::string::npos);
+  EXPECT_TRUE(fs::exists(file));
+  EXPECT_GE(h5_attribute(file, "/MAGSTAT/subcases/1", "iterations"), 1);
+
+  // A card it can't read, and a deck the solve can't start from.
+  solve("unreadable", replace_all(steel, "TABLEBH,1", "TABLEBH,x"), false);
+  EXPECT_EQ(exit_code, 2) << log;
+  solve("outside", replace_all(steel, "BEGIN BULK", "BEGIN BULK\nMPROBE,99,0,50.,50.,50."), false);
+  EXPECT_EQ(exit_code, 3) << log;
 }
 
 TEST_F(MagneticCli, NonlinearSteelMatchesTheIntegratedBHCurve) {

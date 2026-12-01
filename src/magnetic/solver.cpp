@@ -554,8 +554,9 @@ constexpr double kMaxForcing = 0.1;
 struct Equilibrium {
   Eigen::VectorXd a;
   Assembly assembly;
-  int iterations{0};
+  int iterations{0}; // steps taken: with none, a failed attempt has no iterate
   double residual{0};
+  std::string failure; // why a and assembly are only the last iterate; empty when converged
 };
 struct ImplicitStep {
   const Diffusion &diffusion;
@@ -597,7 +598,7 @@ struct VoltageStep {
     return out;
   }
 };
-Result<Equilibrium> equilibrium(const Model &model, const Setup &setup,
+Equilibrium equilibrium(const Model &model, const Setup &setup,
                         Tangent &tangent, Eigen::VectorXd a,
                         const Eigen::VectorXd &load,
                         const ImplicitStep *implicit = nullptr,
@@ -640,7 +641,7 @@ Result<Equilibrium> equilibrium(const Model &model, const Setup &setup,
     if (norm / reference <= model.options.nonlinear_tolerance ||
         state.residual.size() == 0)
       return Equilibrium{std::move(a), std::move(state), iteration,
-                         norm / reference};
+                         norm / reference, {}};
     if (iteration == model.options.max_iterations)
       break;
     if (iteration > 0) {
@@ -654,8 +655,10 @@ Result<Equilibrium> equilibrium(const Model &model, const Setup &setup,
     eta = std::max(eta, 0.5 * target / norm);
     previous = norm;
     if (auto e = tangent.update(state.stiffness))
-      return Error{std::format("Magnetic tangent factorization failed ({}); "
-                               "check mesh, gauge and material data", e->message)};
+      return Equilibrium{std::move(a), std::move(state), iteration, norm / reference,
+                         std::format("Magnetic tangent factorization failed ({}); "
+                                     "check mesh, gauge and material data",
+                                     e->message)};
     const auto direction = [&]() -> Result<Eigen::VectorXd> {
       if (voltage)
         return voltage->solve(tangent, -state.residual);
@@ -665,7 +668,8 @@ Result<Equilibrium> equilibrium(const Model &model, const Setup &setup,
       return Eigen::VectorXd(std::get<Eigen::MatrixXd>(std::move(solved)));
     }();
     if (const auto *e = std::get_if<Error>(&direction))
-      return Error{std::format("Magnetic linear solve failed ({})", e->message)};
+      return Equilibrium{std::move(a), std::move(state), iteration, norm / reference,
+                         std::format("Magnetic linear solve failed ({})", e->message)};
     const auto &step = std::get<Eigen::VectorXd>(direction);
     bool accepted = false;
     double alpha = 1;
@@ -683,13 +687,16 @@ Result<Equilibrium> equilibrium(const Model &model, const Setup &setup,
       alpha *= 0.5;
     }
     if (!accepted)
-      return Error{std::format("Magnetic Newton line search failed at "
-                               "iteration {} (relative residual {})",
-                               iteration, norm / reference)};
+      return Equilibrium{std::move(a), std::move(state), iteration, norm / reference,
+                         std::format("Magnetic Newton line search failed at "
+                                     "iteration {} (relative residual {})",
+                                     iteration, norm / reference)};
   }
-  return Error{std::format("Magnetic Newton did not converge in {} iterations "
-                           "(relative residual {})",
-                           iteration, state.residual.norm() / reference)};
+  const double residual = state.residual.norm() / reference;
+  return Equilibrium{std::move(a), std::move(state), iteration, residual,
+                     std::format("Magnetic Newton did not converge in {} iterations "
+                                 "(relative residual {})",
+                                 iteration, residual)};
 }
 Vector field_at(const Cell &c, const Eigen::VectorXd &a, const Vector &x) {
   const auto curls = edge_curls(c, x);
@@ -1290,38 +1297,52 @@ Result<CaseResults> solve_state(const Model &model, const Setup &setup,
   if (auto *e = std::get_if<Error>(&imposed))
     return *e;
   const auto &initial = std::get<Eigen::VectorXd>(imposed);
-  Result<Equilibrium> solved = Error{""};
+  std::optional<Equilibrium> attempt;
   if (warm) {
     // Free values from the warm start; prescribed ones as imposed here.
     Eigen::VectorXd start = initial;
     for (size_t e = 0; e < mesh.dofs(); ++e)
       if (gauge.equations[e] >= 0)
         start[e] = (*warm)[e];
-    solved = equilibrium(model, setup, tangent, start, load);
+    attempt = equilibrium(model, setup, tangent, start, load);
   }
-  if (!warm || std::holds_alternative<Error>(solved))
-    solved = equilibrium(model, setup, tangent, initial, load);
-  if (std::holds_alternative<Error>(solved) && !model.bh_tables.empty()) {
+  if (!attempt || !attempt->failure.empty()) {
+    Equilibrium cold = equilibrium(model, setup, tangent, initial, load);
+    // Should both fail, the closer of the two is what gets reported.
+    if (!attempt || cold.failure.empty() || attempt->iterations == 0 ||
+        (cold.iterations > 0 && cold.residual < attempt->residual))
+      attempt = std::move(cold);
+  }
+  if (!attempt->failure.empty() && !model.bh_tables.empty()) {
     // Retry with fixed current continuation. Each stage must satisfy the same
-    // convergence criterion; a failed stage is never returned as a solution.
+    // convergence criterion. A failed stage is never reported as a solution:
+    // its load is not this load, so the full-current iterate above stands.
     Eigen::VectorXd a = initial;
     int iterations = 0;
     for (int stage = 0; stage <= 8; ++stage) {
-      solved = equilibrium(model, setup, tangent, a, load * (stage / 8.0));
-      if (auto *e = std::get_if<Error>(&solved))
-        return Error{std::format("continuation stage {}: {}", stage, e->message)};
-      const auto &eq = std::get<Equilibrium>(solved);
-      iterations += eq.iterations;
-      a = eq.a;
+      Equilibrium staged = equilibrium(model, setup, tangent, a, load * (stage / 8.0));
+      if (!staged.failure.empty()) {
+        attempt->failure = std::format("continuation stage {}: {}", stage, staged.failure);
+        break;
+      }
+      iterations += staged.iterations;
+      a = staged.a;
+      if (stage == 8) {
+        attempt = std::move(staged);
+        attempt->iterations = iterations;
+        continued = true;
+      }
     }
-    std::get<Equilibrium>(solved).iterations = iterations;
-    continued = true;
   }
-  if (auto *e = std::get_if<Error>(&solved))
-    return *e;
-  auto eq = std::get<Equilibrium>(std::move(solved));
+  Equilibrium eq = std::move(*attempt);
   CaseResults output;
   output.id = subcase.id;
+  output.failure = eq.failure;
+  if (!eq.failure.empty() && eq.iterations == 0) {
+    output.residual = eq.residual;
+    output.has_results = false;
+    return output;
+  }
   output.iterations = eq.iterations;
   output.residual = eq.residual;
   output.energy = eq.assembly.energy;
@@ -1349,7 +1370,16 @@ Result<CaseResults> solve_state(const Model &model, const Setup &setup,
       Eigen::MatrixXd::Constant(ns, ns, unavailable);
   output.circuit_inductance = Eigen::MatrixXd::Constant(nc, nc, unavailable);
   output.linkage_rate = Eigen::VectorXd::Constant(nc, unavailable);
-  if (gauge.size > 0) {
+  const auto no_frozen_inductance = [&] {
+    if (request && !request->frozen.empty() && frozen_inductance) {
+      const auto count = static_cast<Eigen::Index>(request->frozen.size());
+      *frozen_inductance = Eigen::MatrixXd::Constant(count, count, unavailable);
+    }
+  };
+  if (!eq.failure.empty()) {
+    // The tangent of a state that isn't an equilibrium: no inductance follows from it.
+    no_frozen_inductance();
+  } else if (gauge.size > 0) {
     // Reduced couplings of the closed sources, then of the closed circuits,
     // solved together with one factorization of the converged tangent.
     std::vector<int> closed_sources, closed_circuits;
@@ -1371,39 +1401,46 @@ Result<CaseResults> solve_state(const Model &model, const Setup &setup,
         reduced.col(static_cast<Eigen::Index>(k)) = gauge.reduce(*couplings[k]);
       // Direct, also with a reused factor: CG to the accuracy these need
       // costs more than refactoring.
-      if (auto e = tangent.update(eq.assembly.stiffness))
-        return Error{std::format(
-            "Differential inductance factorization failed ({})", e->message)};
-      auto responses = tangent.solve(reduced, 0);
-      if (auto *e = std::get_if<Error>(&responses))
-        return Error{std::format("Differential inductance solve failed ({})",
-                                 e->message)};
-      const Eigen::MatrixXd linkage =
-          reduced.transpose() * std::get<Eigen::MatrixXd>(responses);
-      const auto first_circuit =
-          static_cast<Eigen::Index>(closed_sources.size());
-      for (size_t i = 0; i < closed_sources.size(); ++i)
-        for (size_t j = 0; j < closed_sources.size(); ++j)
-          output.differential_inductance(closed_sources[i], closed_sources[j]) =
-              linkage(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
-      for (size_t c = 0; c < closed_circuits.size(); ++c)
-        for (size_t d = 0; d < closed_circuits.size(); ++d)
-          output.circuit_inductance(closed_circuits[c], closed_circuits[d]) =
-              linkage(first_circuit + static_cast<Eigen::Index>(c),
-                      first_circuit + static_cast<Eigen::Index>(d));
-      if (mesh.air_gap) {
-        // dlambda_c/d(delta) = dT/di_c: the torque's gradient against the
-        // potential's response to the circuit's current.
-        const Eigen::VectorXd gradient =
-            mesh.depth * (mesh.air_gap->band_points > 0
-                              ? band_torque_gradient(*mesh.air_gap, eq.a)
-                              : air_gap_torque_gradient(*mesh.air_gap, eq.a));
-        const Eigen::VectorXd reduced_gradient = gauge.reduce(gradient);
-        const Eigen::VectorXd rates =
-            std::get<Eigen::MatrixXd>(responses).transpose() * reduced_gradient;
+      const Result<Eigen::MatrixXd> responses = [&]() -> Result<Eigen::MatrixXd> {
+        if (auto e = tangent.update(eq.assembly.stiffness))
+          return Error{std::format(
+              "Differential inductance factorization failed ({})", e->message)};
+        auto solved = tangent.solve(reduced, 0);
+        if (const auto *e = std::get_if<Error>(&solved))
+          return Error{std::format("Differential inductance solve failed ({})", e->message)};
+        return solved;
+      }();
+      if (const auto *e = std::get_if<Error>(&responses)) {
+        // The field converged, so it stands; only the inductances are unavailable.
+        output.failure = e->message;
+      } else {
+        const Eigen::MatrixXd linkage =
+            reduced.transpose() * std::get<Eigen::MatrixXd>(responses);
+        const auto first_circuit =
+            static_cast<Eigen::Index>(closed_sources.size());
+        for (size_t i = 0; i < closed_sources.size(); ++i)
+          for (size_t j = 0; j < closed_sources.size(); ++j)
+            output.differential_inductance(closed_sources[i], closed_sources[j]) =
+                linkage(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
         for (size_t c = 0; c < closed_circuits.size(); ++c)
-          output.linkage_rate[closed_circuits[c]] =
-              rates[first_circuit + static_cast<Eigen::Index>(c)];
+          for (size_t d = 0; d < closed_circuits.size(); ++d)
+            output.circuit_inductance(closed_circuits[c], closed_circuits[d]) =
+                linkage(first_circuit + static_cast<Eigen::Index>(c),
+                        first_circuit + static_cast<Eigen::Index>(d));
+        if (mesh.air_gap) {
+          // dlambda_c/d(delta) = dT/di_c: the torque's gradient against the
+          // potential's response to the circuit's current.
+          const Eigen::VectorXd gradient =
+              mesh.depth * (mesh.air_gap->band_points > 0
+                                ? band_torque_gradient(*mesh.air_gap, eq.a)
+                                : air_gap_torque_gradient(*mesh.air_gap, eq.a));
+          const Eigen::VectorXd reduced_gradient = gauge.reduce(gradient);
+          const Eigen::VectorXd rates =
+              std::get<Eigen::MatrixXd>(responses).transpose() * reduced_gradient;
+          for (size_t c = 0; c < closed_circuits.size(); ++c)
+            output.linkage_rate[closed_circuits[c]] =
+                rates[first_circuit + static_cast<Eigen::Index>(c)];
+        }
       }
     }
     if (request && !request->frozen.empty() && frozen_inductance) {
@@ -1416,14 +1453,20 @@ Result<CaseResults> solve_state(const Model &model, const Setup &setup,
       Eigen::MatrixXd reduced(gauge.size, count);
       for (Eigen::Index k = 0; k < count; ++k)
         reduced.col(k) = gauge.reduce(setup.circuit_coupling[request->frozen[k]]);
-      if (auto e = tangent.update(frozen.stiffness))
-        return Error{std::format("Frozen-permeability factorization failed ({})",
-                                 e->message)};
-      auto responses = tangent.solve(reduced, 0);
-      if (auto *e = std::get_if<Error>(&responses))
-        return Error{std::format("Frozen-permeability solve failed ({})",
-                                 e->message)};
-      *frozen_inductance = reduced.transpose() * std::get<Eigen::MatrixXd>(responses);
+      std::string frozen_failure;
+      if (auto e = tangent.update(frozen.stiffness)) {
+        frozen_failure = std::format("Frozen-permeability factorization failed ({})", e->message);
+      } else if (auto responses = tangent.solve(reduced, 0);
+                 std::holds_alternative<Error>(responses)) {
+        frozen_failure = std::format("Frozen-permeability solve failed ({})",
+                                     std::get<Error>(responses).message);
+      } else {
+        *frozen_inductance = reduced.transpose() * std::get<Eigen::MatrixXd>(responses);
+      }
+      if (!frozen_failure.empty()) {
+        no_frozen_inductance();
+        output.failure = frozen_failure;
+      }
     }
   } else {
     for (int i = 0; i < ns; ++i)
@@ -1559,7 +1602,7 @@ Result<DriveSummary> auto_alignment(const Model &model, const Setup &base,
                                     const Drive &drive,
                                     const std::vector<int> &phases,
                                     Subcase subcase, Tangent &tangent,
-                                    int &iterations) {
+                                    int &iterations, std::string &solve_failure) {
   subcase.load = 0;
   std::vector<std::vector<double>> linkages;
   Eigen::VectorXd previous;
@@ -1579,6 +1622,11 @@ Result<DriveSummary> auto_alignment(const Model &model, const Setup &base,
     if (auto *e = std::get_if<Error>(&state))
       return Error{std::format("at {:.6g} {}: {}", angle, motion.unit(), e->message)};
     const auto &solved = std::get<CaseResults>(state);
+    // An alignment from a state that isn't an equilibrium would misplace every position.
+    if (!solved.failure.empty()) {
+      solve_failure = std::format("at {:.6g} {}: {}", angle, motion.unit(), solved.failure);
+      return DriveSummary{};
+    }
     iterations += solved.iterations;
     previous = solved.potential;
     std::vector<double> row(phases.size());
@@ -1683,10 +1731,13 @@ Result<TransientExcitation> transient_excitation(const Model &model, const Setup
       out.theta0 = *out.drive->theta0;
     else {
       int iterations = 0;
+      std::string failure;
       auto aligned = auto_alignment(model, base, motion, part, *out.drive,
-                                    out.phases, subcase, tangent, iterations);
+                                    out.phases, subcase, tangent, iterations, failure);
       if (const auto *e = std::get_if<Error>(&aligned))
-        return Error{"MAGTRANS DRIVE THETA0 AUTO: " + e->message};
+        return *e;
+      if (!failure.empty())
+        return Error{"MAGTRANS DRIVE THETA0 AUTO: " + failure};
       out.theta0 = std::get<DriveSummary>(aligned).theta0;
     }
   }
@@ -1813,14 +1864,13 @@ Result<CaseResults> solve_transient(const Model &model, const Setup &base,
           drive.circuit_data[i].end_inductance * prior.current + prior.linkage) / sectors;
     }
     const ImplicitStep implicit{diffusion, conductivity, previous, dt};
-    auto attempted = equilibrium(moved, setup, tangent, std::move(initial), load,
-                                 k && !diffusion.empty() ? &implicit : nullptr,
-                                 k && voltage_count ? &drive.voltage : nullptr);
-    if (const auto *e = std::get_if<Error>(&attempted)) {
-      output.failure = std::format("{}: {}", at, e->message);
+    auto solved = equilibrium(moved, setup, tangent, std::move(initial), load,
+                               k && !diffusion.empty() ? &implicit : nullptr,
+                               k && voltage_count ? &drive.voltage : nullptr);
+    if (!solved.failure.empty()) {
+      output.failure = std::format("{}: {}", at, solved.failure);
       break;
     }
-    auto &solved = std::get<Equilibrium>(attempted);
     const auto &gap = *setup.mesh.air_gap;
     const double direction = part.sign * (part.inner ? 1 : -1);
     CaseResults step;
@@ -2332,6 +2382,12 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
   for (const auto &subcase : model.subcases) {
     Notices notices;
     const std::string context = std::format("Subcase {}", subcase.id);
+    const auto collect = [&] {
+      collect_fatals(result.summary, backend.notices().take_fatals(), context);
+      collect_fatals(result.summary, notices.take_fatals(), context);
+      collect_notices(result.summary, backend.notices().take(), context);
+      collect_notices(result.summary, notices.take(), context);
+    };
     const int gauge_key = normal_boundary(model, subcase);
     if (gauge_key && !normal_bases.contains(gauge_key)) {
       auto built = prepare(model, gauge_key);
@@ -2361,6 +2417,10 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
       if (auto *e = std::get_if<Error>(&state))
         return Error{std::format("{}: {}", context, e->message)};
       auto output = std::get<CaseResults>(std::move(state));
+      if (!output.failure.empty())
+        notices.add_fatal(output.has_results
+                              ? std::format("{}; these results are the last iterate", output.failure)
+                              : output.failure);
       if (continued)
         notices.add("Newton did not converge at full current; solved by "
                     "current continuation in 8 stages");
@@ -2368,10 +2428,12 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
         notices.add("The B-H curve was exceeded; its vacuum-slope "
                     "extrapolation was used");
       solution.add(context,
-                   std::format("{}{}, relative residual {:.3e}",
-                               iterations_text(output.iterations),
-                               continued ? " with current continuation" : "",
-                               output.residual));
+                   output.has_results
+                       ? std::format("{}{}, relative residual {:.3e}",
+                                     iterations_text(output.iterations),
+                                     continued ? " with current continuation" : "",
+                                     output.residual)
+                       : std::string("no results, see the fatal message"));
       result.cases.push_back(std::move(output));
     } else {
       // Each position is the static model moved to it, solved from the
@@ -2394,11 +2456,23 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
           const std::tuple key{drive->id, motion.id, subcase.boundary};
           if (!alignments.contains(key)) {
             int iterations = 0;
+            std::string solve_failure;
             auto aligned = auto_alignment(model, case_base, motion, part, *drive, phases,
-                                          subcase, tangent, iterations);
+                                          subcase, tangent, iterations, solve_failure);
             if (auto *e = std::get_if<Error>(&aligned))
               return Error{std::format("{}, DRIVE {} THETA0 AUTO with MOTION {}: {}",
                                        context, drive->id, motion.id, e->message)};
+            if (!solve_failure.empty()) {
+              // Without THETA0 no position's current is known: nothing to solve here.
+              notices.add_fatal(std::format("DRIVE {} THETA0 AUTO with MOTION {}: {}", drive->id,
+                                            motion.id, solve_failure));
+              solution.add(context, "no results, see the fatal message");
+              output.has_results = false;
+              output.failure = solve_failure;
+              result.cases.push_back(std::move(output));
+              collect();
+              continue;
+            }
             const auto &found = std::get<DriveSummary>(aligned);
             std::string lags;
             for (size_t k = 1; k < found.lag.size(); ++k)
@@ -2452,13 +2526,24 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
         }
         Eigen::MatrixXd frozen;
         auto state = solve_state(moved, setup, subcase, tangent,
-                                 k ? &previous : nullptr, continued,
+                                 previous.size() ? &previous : nullptr, continued,
                                  drive ? &request : nullptr, &frozen);
         if (auto *e = std::get_if<Error>(&state))
           return Error{std::format("{}, MOTION {} at {:.6g} {}: {}", context,
                                    motion.id, angle, motion.unit(), e->message)};
         auto step = std::get<CaseResults>(std::move(state));
         step.position = angle;
+        // A failed position doesn't end the sweep, and the next starts from a good one.
+        if (!step.failure.empty()) {
+          notices.add_fatal(std::format("MOTION {} at {:.6g} {}: {}{}", motion.id, angle,
+                                        motion.unit(), step.failure,
+                                        step.has_results ? "; this position's results are the last iterate"
+                                                         : "; this position has no results"));
+          if (output.failure.empty())
+            output.failure = step.failure;
+        }
+        if (!step.has_results)
+          continue;
         // The gap's load is on its inner side, along u or about u x v.
         const double turn = part.sign * (part.inner ? 1 : -1);
         step.torque = turn * (motion.translate ? step.gap_force : step.gap_torque);
@@ -2477,7 +2562,8 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
         output.extrapolated |= step.extrapolated;
         fewest = std::min(fewest, step.iterations);
         most = std::max(most, step.iterations);
-        previous = step.potential;
+        if (step.failure.empty())
+          previous = step.potential;
         // Fields are kept for the positions BFIELD writes, with the grids
         // and the air gap where they were.
         if (subcase.field.enabled && k % subcase.field.every == 0) {
@@ -2502,21 +2588,19 @@ Result<Results> solve(const Model &model, SolverBackend &backend) {
                                 "{}); its vacuum-slope extrapolation was "
                                 "used",
                                 *first_extrapolated, motion.unit()));
+      output.has_results = !output.steps.empty();
       solution.add(context,
-                   std::format("MOTION {}: {} {}, {} ({} to {} per position), "
-                               "largest relative residual {:.3e}",
-                               motion.id, motion.count,
-                               motion.count == 1 ? "position" : "positions",
-                               iterations_text(output.iterations), fewest, most,
-                               output.residual));
+                   !output.has_results
+                       ? std::string("no results, see the fatal message")
+                       : std::format("MOTION {}: {} of {} {}, {} ({} to {} per position), "
+                                     "largest relative residual {:.3e}",
+                                     motion.id, output.steps.size(), motion.count,
+                                     motion.count == 1 ? "position" : "positions",
+                                     iterations_text(output.iterations), fewest, most,
+                                     output.residual));
       result.cases.push_back(std::move(output));
     }
-    if (model.options.transient) {
-      collect_fatals(result.summary, backend.notices().take_fatals(), context);
-      collect_fatals(result.summary, notices.take_fatals(), context);
-    }
-    collect_notices(result.summary, backend.notices().take(), context);
-    collect_notices(result.summary, notices.take(), context);
+    collect();
   }
   result.summary.solver.add("Tangent reuse", tangent.usage());
   if (!tangent.ordering().empty())

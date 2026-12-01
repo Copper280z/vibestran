@@ -26,7 +26,9 @@
 #include <Eigen/Dense>
 #include <Eigen/SparseCholesky>
 #include <format>
+#include <memory>
 #include <optional>
+#include <span>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string_view>
@@ -132,9 +134,10 @@ public:
     using Index = Eigen::Index;
 
     SpectraDirectShiftInvert(const SparseMatrix& K, const SparseMatrix& M,
+                             ShiftInvertFactorization factorization,
                              const FactorRatioCheckPolicy* factor_ratio_policy,
                              Notices& notices)
-        : K_(K), M_(M), n_(K.rows()),
+        : K_(K), M_(M), n_(K.rows()), factorization_(factorization),
           factor_ratio_policy_(factor_ratio_policy), notices_(notices) {
         if (n_ != K.cols() || n_ != M.rows() || n_ != M.cols()) {
             throw std::invalid_argument(
@@ -147,6 +150,9 @@ public:
     [[nodiscard]] std::string_view backend_label() const noexcept {
         return backend_label_;
     }
+    [[nodiscard]] std::optional<PivotReport> pivot_report() const {
+        return ldlt_factor_ ? ldlt_factor_->pivot_report() : std::nullopt;
+    }
 
     void set_shift(const Scalar& sigma) {
         // Spectra calls this from every solver constructor; reuse the
@@ -158,6 +164,11 @@ public:
         SparseMatrix M_lower(M_.template triangularView<Eigen::Lower>());
         shift_ -= sigma * M_lower;
         shift_.makeCompressed();
+
+        if (factorization_ == ShiftInvertFactorization::Ldlt) {
+            factor_with_library(sigma);
+            return;
+        }
 
 #if defined(HAVE_ACCELERATE)
         const auto order_cfg = accelerate_order_config();
@@ -192,7 +203,7 @@ public:
 
         active_backend_ = ActiveBackend::None;
         backend_label_ = std::format("accelerate(order={})", order_cfg.label);
-        throw std::runtime_error(std::format(
+        throw SolverError(std::format(
             "Accelerate factorization failed for K - sigma*M with sigma={:.16g}",
             sigma));
 #elif defined(EIGEN_CHOLMOD_SUPPORT)
@@ -232,7 +243,7 @@ public:
 
         active_backend_ = ActiveBackend::None;
         backend_label_ = "cholmod+ldlt";
-        throw std::runtime_error(std::format(
+        throw SolverError(std::format(
             "CHOLMOD factorization failed for K - sigma*M with sigma={:.16g}; "
             "SimplicialLDLT fallback also failed",
             sigma));
@@ -271,7 +282,7 @@ public:
 
         active_backend_ = ActiveBackend::None;
         backend_label_ = "eigen-llt+ldlt";
-        throw std::runtime_error(std::format(
+        throw SolverError(std::format(
             "Eigen sparse factorization failed for K - sigma*M with sigma={:.16g}; "
             "both SimplicialLLT and SimplicialLDLT failed",
             sigma));
@@ -280,6 +291,16 @@ public:
 
     void perform_op(const Scalar* x_in, Scalar* y_out) const {
         switch (active_backend_) {
+        case ActiveBackend::Ldlt: {
+            auto solved = ldlt_factor_->solve(
+                std::span<const double>(x_in, static_cast<std::size_t>(n_)));
+            if (auto* e = std::get_if<Error>(&solved))
+                throw SolverError(std::format("shift-invert back-substitution failed using {}: {}",
+                                              backend_label_, e->message));
+            const auto& y = std::get<std::vector<double>>(solved);
+            std::copy(y.begin(), y.end(), y_out);
+            return;
+        }
 #if defined(HAVE_ACCELERATE)
         case ActiveBackend::AccelerateLLT:
             apply_solve(accelerate_llt_, backend_label_, x_in, y_out, n_);
@@ -310,6 +331,7 @@ public:
 private:
     enum class ActiveBackend {
         None,
+        Ldlt,
 #if defined(HAVE_ACCELERATE)
         AccelerateLLT,
         AccelerateLDLT,
@@ -320,6 +342,24 @@ private:
         SimplicialLLT,
         SimplicialLDLT,
     };
+
+    void factor_with_library(Scalar sigma) {
+        active_backend_ = ActiveBackend::None;
+        ldlt_factor_.reset();
+        FactorOptions options;
+        options.indefinite = sigma > 0.0;
+        auto factor = ldlt_.factor(lower_csr(shift_), options);
+        if (auto* e = std::get_if<Error>(&factor))
+            throw SolverError(std::format("{} for K - sigma*M with sigma={:.16g}",
+                                          e->message, sigma));
+        ldlt_factor_ = std::get<std::unique_ptr<LinearFactor>>(std::move(factor));
+        active_backend_ = ActiveBackend::Ldlt;
+        backend_label_ = std::format("{}(order={})", ldlt_factor_->method(), ldlt_factor_->ordering());
+
+        // Below zero, the shift being indefinite would mean K itself is.
+        for (std::string& notice : ldlt_.notices().take())
+            notices_.add(std::move(notice));
+    }
 
 #if defined(EIGEN_CHOLMOD_SUPPORT) && !defined(HAVE_ACCELERATE)
     // A failed CHOLMOD step (memory, index range) is not a definiteness
@@ -339,6 +379,9 @@ private:
     const SparseMatrix& M_;
     const Index n_;
     SparseMatrix shift_;
+    ShiftInvertFactorization factorization_;
+    LdltSolverBackend ldlt_;
+    std::unique_ptr<LinearFactor> ldlt_factor_;
     ActiveBackend active_backend_{ActiveBackend::None};
     Scalar factored_sigma_{0.0};
     std::string backend_label_{"uninitialized"};
@@ -357,6 +400,18 @@ private:
 };
 
 } // namespace
+
+SparseMatrixBuilder::CsrData lower_csr(const Eigen::SparseMatrix<double>& lower) {
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> rows = lower;
+    SparseMatrixBuilder::CsrData csr;
+    csr.n = static_cast<int>(rows.rows());
+    csr.nnz = static_cast<int>(rows.nonZeros());
+    csr.row_ptr.assign(rows.outerIndexPtr(), rows.outerIndexPtr() + csr.n + 1);
+    csr.col_ind.assign(rows.innerIndexPtr(), rows.innerIndexPtr() + csr.nnz);
+    csr.values.assign(rows.valuePtr(), rows.valuePtr() + csr.nnz);
+    csr.symmetry = SymmetryStorage::Lower;
+    return csr;
+}
 
 std::vector<int> massed_dof_indices(const Eigen::SparseMatrix<double>& M) {
     const auto n = static_cast<int>(M.rows());
@@ -504,14 +559,19 @@ std::vector<EigenPair> solve_condensed_dense(const Eigen::SparseMatrix<double>& 
         const Eigen::MatrixXd K00 = sub(Kd, massless, massless);
         const Eigen::MatrixXd K0m = sub(Kd, massless, massed);
         const Eigen::LDLT<Eigen::MatrixXd> ldlt(K00);
-        if (ldlt.info() != Eigen::Success || !ldlt.isPositive() ||
-            ldlt.vectorD().cwiseAbs().minCoeff() <=
-                1e-14 * ldlt.vectorD().cwiseAbs().maxCoeff()) {
+        const double largest = ldlt.vectorD().cwiseAbs().maxCoeff();
+        if (ldlt.info() != Eigen::Success || ldlt.vectorD().minCoeff() < -1e-14 * largest)
             throw SolverError(std::format(
-                "Eigensolver: the {} massless DOFs have a singular stiffness "
-                "block (an unrestrained mechanism without mass)", n0));
+                "Eigensolver: the stiffness block of the {} massless DOFs is indefinite", n0));
+        if (ldlt.vectorD().cwiseAbs().minCoeff() <= 1e-14 * largest) {
+            // A mechanism without mass, which ModalSolver reports. K is semi-definite, so K_0m
+            // has nothing along it, it takes no part in any finite mode, and any solution will do.
+            Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> mechanism(K00);
+            mechanism.setThreshold(1e-11);
+            recover = -mechanism.solve(K0m);
+        } else {
+            recover = -ldlt.solve(K0m);
         }
-        recover = -ldlt.solve(K0m);
         Kred += K0m.transpose() * recover;
     }
     const Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(
@@ -558,9 +618,8 @@ std::vector<EigenPair> SpectraEigensolverBackend::solve(
 
     // The Lanczos iteration itself is mostly serial, but the shift-invert
     // factorization and triangular solves dominate runtime for large models.
-    // Use the same sparse direct backend priority as the static CPU solver:
-    // Apple Accelerate on macOS, CHOLMOD when available, otherwise Eigen's
-    // simplicial factorizations. This avoids Spectra's default SparseLU path.
+    // Use the same sparse direct backends as the static CPU solver, which
+    // avoids Spectra's default SparseLU path.
     //
     // Massless DOFs.  Shift-invert Lanczos requires a positive definite M.
     // With lumped mass, rotations carry no inertia and M has zero rows; a
@@ -574,7 +633,7 @@ std::vector<EigenPair> SpectraEigensolverBackend::solve(
     // eigenvector is recovered exactly as (lambda - sigma)(K - sigma M)^-1 M phi.
     // Without massless DOFs this is the ordinary shift-invert solve.
     using FullOp = SpectraDirectShiftInvert;
-    FullOp full_op(K, M, factor_ratio_policy, notices());
+    last_pivot_report_.reset();
 
     const std::vector<int> massed = massed_dof_indices(M);
     const int nm = static_cast<int>(massed.size());
@@ -591,6 +650,8 @@ std::vector<EigenPair> SpectraEigensolverBackend::solve(
     if (nd >= nm)
         nd = nm - 1;
     const bool reduced = (nm < n);
+
+    FullOp full_op(K, M, factorization_, factor_ratio_policy, notices());
 
     // M restricted to the massed DOFs (lower triangle, like M).
     Eigen::SparseMatrix<double> M_mm;
@@ -659,6 +720,7 @@ std::vector<EigenPair> SpectraEigensolverBackend::solve(
         }
         spdlog::info("Spectra shift-invert factorization backend: {}",
                      full_op.backend_label());
+        last_pivot_report_ = full_op.pivot_report();
         solver->init();
         // LargestMagn selection: keep Ritz pairs with largest |nu| during
         // restarts, matching the natural convergence of the shift-inverted
@@ -666,10 +728,14 @@ std::vector<EigenPair> SpectraEigensolverBackend::solve(
         // sort final results ascending by lambda.
         const int nconv = solver->compute(Spectra::SortRule::LargestMagn, 1000,
                                           1e-10, Spectra::SortRule::SmallestAlge);
-        if (solver->info() != Spectra::CompInfo::Successful || nconv < 1)
-            throw SolverError(std::format(
-                "Spectra eigensolver: converged only {}/{} eigenvalues (info={})",
-                nconv, nd, static_cast<int>(solver->info())));
+        const std::string shortfall = std::format(
+            "Spectra eigensolver: converged only {}/{} eigenvalues (info={})",
+            nconv, nd, static_cast<int>(solver->info()));
+        if (nconv < 1)
+            throw SolverError(shortfall);
+        // The modes that did converge are good ones, and are still written.
+        if (solver->info() != Spectra::CompInfo::Successful)
+            notices().add_fatal(shortfall);
         return std::pair<Eigen::VectorXd, Eigen::MatrixXd>{
             solver->eigenvalues(), solver->eigenvectors()};
     };

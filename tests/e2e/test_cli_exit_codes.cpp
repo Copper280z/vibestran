@@ -94,6 +94,59 @@ TEST_F(CliExit, TheDefaultBackendIsTheLibraryAndTheOtherStaysAvailable) {
     EXPECT_EQ(f06().find("LDL^T library"), std::string::npos);
 }
 
+namespace {
+
+// Rods free to spin about their axis, on lumped translational mass: a mechanism without mass.
+std::string spinning_rods(const std::string &extra, const std::string &eigrl = "EIGRL,1,,,2\n") {
+    return "SOL 103\nCEND\nMETHOD = 1\nSPC = 1\nDISPLACEMENT = ALL\nBEGIN BULK\nPARAM,COUPMASS,-1\n" + eigrl +
+           "GRID,1,,0.,0.,0.\nGRID,2,,1.,0.,0.\nGRID,3,,2.,0.,0.\nGRID,4,,3.,0.,0.\n"
+           "CROD,1,1,1,2\nCROD,2,1,2,3\nCROD,3,1,3,4\nPROD,1,1,1.,1.\nMAT1,1,1.+7,,.3,.1\n"
+           "CONM2,10,2,,1.\nCONM2,11,3,,1.\nCONM2,12,4,,1.\nSPC1,1,123,1\nSPC1,1,23,2,3,4\n" +
+           extra + "ENDDATA\n";
+}
+
+} // namespace
+
+TEST_F(CliExit, HealthyModesExitZeroWithTheSturmCountInTheF06) {
+    for (const auto &[backend, line] :
+         {std::pair<const char *, const char *>{"", R"(Sturm count[ .]+0 modes below the shift)"},
+          {"--backend=cpu-eigen", R"(Sturm count[ .]+not checked, this solve gives no pivots)"}}) {
+        SCOPED_TRACE(backend);
+        EXPECT_EQ(run(spinning_rods("SPC1,1,4,1,2,3,4\n"), backend), 0);
+        const std::string text = f06();
+        EXPECT_EQ(text.find("FATAL"), std::string::npos);
+        EXPECT_TRUE(std::regex_search(text, std::regex(line)));
+        EXPECT_NE(text.find("R E A L   E I G E N V A L U E S"), std::string::npos);
+    }
+}
+
+TEST_F(CliExit, AModalFatalExitsFiveAndNamesTheMechanismOnEveryCpuBackend) {
+    for (const char *backend : {"", "--backend=cpu-eigen"}) {
+        SCOPED_TRACE(backend);
+        EXPECT_EQ(run(spinning_rods(""), backend), 5);
+        const std::string text = f06();
+        const auto fatal = text.find("*** FATAL: Subcase 1: the massless block of K is singular");
+        ASSERT_NE(fatal, std::string::npos) << text.substr(0, 400);
+        EXPECT_LT(fatal, text.find(" RUN"));
+        EXPECT_TRUE(op2_written());
+    }
+    // The library holds the mechanism and goes on. CHOLMOD can't, so there the subcase ends.
+    EXPECT_EQ(run(spinning_rods("")), 5);
+    EXPECT_NE(f06().find("R E A L   E I G E N V A L U E S"), std::string::npos);
+}
+
+TEST_F(CliExit, ModalBailoutExitsZeroWithWarnings) {
+    EXPECT_EQ(run(spinning_rods("PARAM,BAILOUT,-1\n")), 0);
+    const std::string text = f06();
+    EXPECT_EQ(text.find("FATAL"), std::string::npos);
+    EXPECT_NE(text.find("*** WARNING: Subcase 1: the massless block of K is singular"), std::string::npos);
+}
+
+TEST_F(CliExit, AModalDeckThatCannotStartExitsThree) {
+    // METHOD 1 with no EIGRL 1: input the solve can't begin from, as in statics.
+    EXPECT_EQ(run(spinning_rods("", "")), 3);
+}
+
 TEST_F(CliExit, OmpNumThreadsOverridesTheCoreCount) {
     EXPECT_EQ(run(deck("0.", ""), "", "OMP_NUM_THREADS=3"), 0);
     EXPECT_TRUE(std::regex_search(f06(), std::regex(R"(CPU threads[ .]+3\b)")));

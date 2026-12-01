@@ -67,12 +67,18 @@ public:
 
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> details() const override;
 
+    /// Its negative pivots when K - sigma M took a Cholesky, which are none; nothing after LU.
+    [[nodiscard]] std::optional<PivotReport> last_pivot_report() const override {
+        return last_pivot_report_;
+    }
+
     /// GPU device name reported by the CUDA runtime.
     [[nodiscard]] std::string_view device_name() const noexcept;
 
 private:
     explicit CudaEigensolverBackend(std::unique_ptr<CudaEigenContext> ctx) noexcept;
     std::unique_ptr<CudaEigenContext> ctx_;
+    std::optional<PivotReport> last_pivot_report_;
 };
 
 } // namespace vibestran

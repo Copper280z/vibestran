@@ -48,10 +48,13 @@ TorqueSummary torque_summary(const CaseResults &c) {
 // The whole electrical periods a DRIVE subcase's positions sample
 // uniformly (COUNT STEP a multiple of the electrical period: 360 / POLES
 // degrees, or two pole pitches), or 0.
-int electrical_periods(const Model &model, const Subcase &subcase) {
+int electrical_periods(const Model &model, const Subcase &subcase, const CaseResults &c) {
   if (!subcase.drive)
     return 0;
   const auto &motion = model.motions.at(subcase.motion);
+  // A position that failed leaves the samples no longer uniform.
+  if (static_cast<int>(c.steps.size()) != motion.count)
+    return 0;
   const double span = motion.count * std::abs(motion.step) /
                       electrical_period(model.drives.at(subcase.drive), motion);
   const auto periods = static_cast<int>(std::lround(span));
@@ -141,7 +144,7 @@ void write_drive_f06(std::ostream &f06, const Model &model,
         << mean.apparent(0, 0) << "  L_q " << mean.apparent(1, 1) << "  L_dq "
         << mean.apparent(0, 1) << "  magnet linkage lambda_m,d(Wb) "
         << mean.magnet[0] << "  lambda_m,q(Wb) " << mean.magnet[1] << '\n';
-  if (const int periods = electrical_periods(model, subcase)) {
+  if (const int periods = electrical_periods(model, subcase, c)) {
     for (size_t k = 0; k < summary.phases.size(); ++k) {
       const auto s = spectrum(linkage_rates(c, summary.phases[k]), periods);
       f06 << "Phase " << k + 1 << " (circuit " << circuits[summary.phases[k]].id
@@ -170,6 +173,8 @@ void write_motion_f06(std::ostream &f06, const Model &model,
                : " degrees about the z axis of CID ")
       << motion.coordinates << "\nNewton iterations: " << c.iterations
       << "  largest relative residual: " << c.residual << '\n';
+  if (!c.failure.empty())
+    f06 << "FATAL: positions failed, see the fatal messages. The first: " << c.failure << '\n';
   if (c.extrapolated)
     f06 << "BH curve exceeded: vacuum-slope extrapolation used.\n";
   f06 << (line ? "Force on ESET " : "Torque on ESET ") << motion.set
@@ -323,6 +328,8 @@ void write_f06(std::ostream &f06, const Model &model, const Results &results,
     f06 << "\nSUBCASE " << c.id << "\nNewton iterations: " << c.iterations
         << "  relative residual: " << c.residual << "\nEnergy (J): " << c.energy
         << "  source Legendre transform (J): " << c.coenergy << '\n';
+    if (!c.failure.empty())
+      f06 << "FATAL: " << c.failure << '\n';
     if (c.extrapolated)
       f06 << "BH curve exceeded: vacuum-slope extrapolation used.\n";
     if (std::isfinite(c.gap_torque))
@@ -1350,6 +1357,10 @@ Status write_hdf5(const std::string &path, const Model &model,
     h5.attribute(group.get(), "iterations", int64_t{c.iterations});
     h5.attribute(group.get(), "residual", c.residual);
     h5.attribute(group.get(), "bh_extrapolated", uint8_t{c.extrapolated});
+    if (!c.failure.empty())
+      h5.attribute(group.get(), "failure", c.failure);
+    if (!c.has_results)
+      continue;
     if (c.steps.empty()) {
       h5.attribute(group.get(), "energy_J", c.energy);
       h5.attribute(group.get(), "coenergy_J", c.coenergy);
@@ -1415,7 +1426,7 @@ Status write_hdf5(const std::string &path, const Model &model,
         h5.attribute(d, "lambda_magnet_d_mean_Wb", mean.magnet[0]);
         h5.attribute(d, "lambda_magnet_q_mean_Wb", mean.magnet[1]);
       }
-      if (const int periods = electrical_periods(model, subcase)) {
+      if (const int periods = electrical_periods(model, subcase, c)) {
         std::vector<double> constant, distortion;
         for (int k : found.phases) {
           const auto spectral = spectrum(linkage_rates(c, k), periods);
