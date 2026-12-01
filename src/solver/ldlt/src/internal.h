@@ -156,8 +156,8 @@ double ldlt_block_ratio(double s, double d0, double e, double d1, int *second);
 void ldlt_ws_free(ldlt_thread_ws *ws);
 ldlt_status ldlt_schedule_build(const ldlt_symbolic *S, int nth, ldlt_schedule *P);
 void ldlt_schedule_free(ldlt_schedule *P);
-void ldlt_blas_this_thread_single(void);
-void ldlt_blas_this_thread_multi(void);
+int ldlt_blas_this_thread_set(int multi);
+void ldlt_blas_this_thread_restore(int was);
 int ldlt_blas_global_threads(int n);
 ldlt_status ldlt_extend_add(double *P, int32_t R, int32_t k, double *C, int32_t ldC,
                             const double *src, int32_t nc, const int32_t *emap,

@@ -1,4 +1,4 @@
-<!-- Vendored from the ldlt library, branch perf-pass, commit 29bd918. Only the sources and the
+<!-- Vendored from the ldlt library, branch perf-pass, commit 7bf6895. Only the sources and the
      tests that need no fixtures are here; src/solver/ldlt/meson.build replaces its build. -->
 # ldlt - supernodal sparse LDL^T solver (C11)
 

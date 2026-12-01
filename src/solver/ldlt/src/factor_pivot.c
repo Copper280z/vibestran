@@ -692,7 +692,7 @@ ldlt_status ldlt_factorize_threshold(const ldlt_symbolic *S, ldlt_numeric *N, do
             memset(&ws, 0, sizeof(ws));
             ws.nth = 1;
             ws.rowmap = (int32_t*)ldlt_alloc_array((size_t)S->n, sizeof(int32_t));
-            ldlt_blas_this_thread_single();
+            int blas_was = ldlt_blas_this_thread_set(0);
 #if LDLT_HAVE_OPENMP
             #pragma omp for schedule(dynamic, 1)
 #endif
@@ -722,7 +722,7 @@ ldlt_status ldlt_factorize_threshold(const ldlt_symbolic *S, ldlt_numeric *N, do
                     status = st;
                 }
             }
-            ldlt_blas_this_thread_multi();
+            ldlt_blas_this_thread_restore(blas_was);
             ldlt_ws_free(&ws);
         }
     }

@@ -45,18 +45,25 @@ extern int openblas_get_num_threads(void);
    touching it all would keep memory resident that the upper triangles never use. */
 #define TOUCH_AHEAD ((size_t)128 << 20)
 
-void ldlt_blas_this_thread_single(void)
+/* Accelerate's threading is a setting of each thread. This sets the calling thread's, 1 for
+   multithreaded and 0 for single, and returns what it was, for ldlt_blas_this_thread_restore;
+   -1 where there is no such setting. */
+int ldlt_blas_this_thread_set(int multi)
 {
 #if LDLT_ACCELERATE_THREAD_API
-    if (__builtin_available(macOS 15.0, *)) BLASSetThreading(BLAS_THREADING_SINGLE_THREADED);
+    if (__builtin_available(macOS 15.0, *)) {
+        int was = BLASGetThreading() == BLAS_THREADING_SINGLE_THREADED ? 0 : 1;
+        BLASSetThreading(multi ? BLAS_THREADING_MULTI_THREADED : BLAS_THREADING_SINGLE_THREADED);
+        return was;
+    }
 #endif
+    (void)multi;
+    return -1;
 }
 
-void ldlt_blas_this_thread_multi(void)
+void ldlt_blas_this_thread_restore(int was)
 {
-#if LDLT_ACCELERATE_THREAD_API
-    if (__builtin_available(macOS 15.0, *)) BLASSetThreading(BLAS_THREADING_MULTI_THREADED);
-#endif
+    if (was >= 0) (void)ldlt_blas_this_thread_set(was);
 }
 
 /* OpenBLAS's thread count is global; Accelerate's is per thread (see above). Any other
@@ -386,7 +393,7 @@ static ldlt_status factorize_nopiv_phases(const ldlt_symbolic *S, ldlt_numeric *
             memset(&ws, 0, sizeof(ws));
             ws.nth = 1;
             ws.rowmap = (int32_t*)ldlt_alloc_array((size_t)S->n, sizeof(int32_t));
-            ldlt_blas_this_thread_single();
+            int blas_was = ldlt_blas_this_thread_set(0);
 #if LDLT_HAVE_OPENMP
             #pragma omp for schedule(dynamic, 1)
 #endif
@@ -416,7 +423,7 @@ static ldlt_status factorize_nopiv_phases(const ldlt_symbolic *S, ldlt_numeric *
                     status = st;
                 }
             }
-            ldlt_blas_this_thread_multi();
+            ldlt_blas_this_thread_restore(blas_was);
             ldlt_ws_free(&ws);
         }
         if (status != LDLT_OK) return status;
@@ -548,9 +555,12 @@ ldlt_status ldlt_factorize(const ldlt_symbolic *S,
     st = ldlt_schedule_build(S, nth, &P);
     if (st != LDLT_OK) goto done;
 
-    /* The top of the tree gets the requested thread count, or OpenBLAS's own setting. */
+    /* The top of the tree gets the requested thread count, or OpenBLAS's own setting. With
+       Accelerate, the calling thread, which runs the top, is multithreaded whenever the
+       factorization is; on one thread its own setting stands. Both are put back at the end. */
     int saved_blas = ldlt_blas_global_threads(0);
     int top_blas = nth == 1 ? 1 : local.nthreads > 0 ? local.nthreads : saved_blas;
+    int thread_was = nth > 1 ? ldlt_blas_this_thread_set(1) : -1;
     if (local.pivot == LDLT_PIVOT_THRESHOLD) {
         ldlt_blas_global_threads(1);
         st = ldlt_factorize_threshold(S, N, Bx, &local, nth, &P, top_blas);
@@ -575,6 +585,7 @@ ldlt_status ldlt_factorize(const ldlt_symbolic *S,
         if (st == LDLT_OK) st = finish_info_nopiv(S, N, Bx);
     }
     ldlt_blas_global_threads(saved_blas);
+    ldlt_blas_this_thread_restore(thread_was);
     if (st == LDLT_OK && !local.allow_small_pivots) {
         double limit = local.pivot_ratio_limit > 0.0 ? local.pivot_ratio_limit : PIVOT_RATIO_LIMIT;
         /* Only pivoting can tell a singular matrix from one that needs pivoting. */

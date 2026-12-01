@@ -1194,3 +1194,28 @@ TEST(Singular, RatioLimitIsConfigurable) {
         EXPECT_EQ(Q.factor, refused(pivot));
     }
 }
+
+/* Accelerate's threading is a setting of each thread. The factorization switches the calling
+   thread's for its own phases, and must hand back whichever the caller had. Where the BLAS has
+   no such setting this is skipped. */
+TEST(Threads, TheCallersBlasThreadingIsRestored) {
+    const int initial = ldlt_blas_this_thread_set(1);
+    if (initial < 0) GTEST_SKIP() << "the BLAS has no per-thread threading setting";
+    auto A = grid_laplacian(24, 22, 20, 0.0);
+    auto Indef = grid_laplacian(24, 22, 20, 1.0);
+    for (auto pivot : {LDLT_PIVOT_NONE, LDLT_PIVOT_THRESHOLD}) {
+        const CSCLower &M = pivot == LDLT_PIVOT_NONE ? A : Indef;
+        for (int multi : {0, 1}) {
+            ldlt_blas_this_thread_set(multi);
+            auto opt = options(LDLT_ORDER_AUTO, pivot);
+            opt.nthreads = 4;
+            Fac R; run(R, M, opt);
+            ASSERT_EQ(R.factor, LDLT_OK);
+            /* Past the serial limit, so the subtree phase and the top both ran. */
+            ASSERT_GT(ldlt_flops(R.S), 1e8);
+            EXPECT_EQ(ldlt_blas_this_thread_set(multi), multi)
+                << "pivot " << pivot << ", caller's setting " << multi;
+        }
+    }
+    ldlt_blas_this_thread_restore(initial);
+}
