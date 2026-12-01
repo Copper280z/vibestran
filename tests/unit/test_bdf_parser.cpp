@@ -1927,8 +1927,40 @@ TEST(BdfParser, Rbe2AlphaIsARealThatEndsTheGridList) {
         BdfParser::parse_string("BEGIN BULK\nRBE2,5,10,123456,11,12,13,1.-5\nENDDATA\n");
     ASSERT_EQ(m.rbe2s.size(), 1u);
     EXPECT_EQ(m.rbe2s[0].gm, (std::vector<NodeId>{NodeId(11), NodeId(12), NodeId(13)}));
+    EXPECT_DOUBLE_EQ(m.rbe2s[0].alpha, 1e-5);
+    EXPECT_DOUBLE_EQ(m.rbe2s[0].tref, 0.0);
     // Text in the grid list is an error, not a silent end of the list.
     EXPECT_FALSE(parse_error_of("BEGIN BULK\nRBE2,5,10,123456,11,X\nENDDATA\n").empty());
+}
+
+TEST(BdfParser, Rbe2ReadsAlphaAndTrefAfterAContinuedGridList) {
+    const Model m = BdfParser::parse_string(R"(BEGIN BULK
+RBE2,5,10,123,11,12,13,14,15,+
++,16,17,1.2-5,20.
+RBE2,6,10,123456,21
+ENDDATA
+)");
+    ASSERT_EQ(m.rbe2s.size(), 2u);
+    EXPECT_EQ(m.rbe2s[0].gm.size(), 7u);
+    EXPECT_DOUBLE_EQ(m.rbe2s[0].alpha, 1.2e-5);
+    EXPECT_DOUBLE_EQ(m.rbe2s[0].tref, 20.0);
+    EXPECT_DOUBLE_EQ(m.rbe2s[1].alpha, 0.0);
+
+    // Nothing may follow TREF; ALPHA is not negative; TREF is a real with
+    // its point, and grids cannot follow ALPHA. An RBE2 needs a grid.
+    EXPECT_NE(parse_error_of("BEGIN BULK\nRBE2,5,10,123,11,1.-5,0.,3.\nENDDATA\n")
+                  .find("after ALPHA and TREF"),
+              std::string::npos);
+    EXPECT_NE(parse_error_of("BEGIN BULK\nRBE2,5,10,123,11,-1.-5\nENDDATA\n").find("negative"),
+              std::string::npos);
+    EXPECT_NE(parse_error_of("BEGIN BULK\nRBE2,5,10,123,11,1.-5,20\nENDDATA\n")
+                  .find("decimal point"),
+              std::string::npos);
+    EXPECT_NE(parse_error_of("BEGIN BULK\nRBE2,5,10,123,11,1.-5,12\nENDDATA\n")
+                  .find("decimal point"),
+              std::string::npos);
+    EXPECT_NE(parse_error_of("BEGIN BULK\nRBE2,5,10,123\nENDDATA\n").find("no dependent grids"),
+              std::string::npos);
 }
 
 TEST(BdfParser, CaseControlIdMustBeInteger) {

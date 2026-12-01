@@ -777,16 +777,19 @@ void build_analysis_mpc_system(const Model &model, const SubCase &sc,
     }
   }
 
+  // Rigid-element thermal expansion is a load, applied in statics only.
+  const bool rigid_expands =
+      std::ranges::any_of(model.rbe2s,
+                          [](const Rbe2 &rbe) { return rbe.alpha > 0.0; }) ||
+      std::ranges::any_of(model.rbe3s,
+                          [](const Rbe3 &rbe) { return rbe.alpha > 0.0; });
+  const std::unordered_map<NodeId, double> rigid_temperatures =
+      use_spc_values && rigid_expands ? build_nodal_temperature_map(model, sc)
+                                      : std::unordered_map<NodeId, double>{};
   for (const auto &rbe2 : model.rbe2s)
-    expand_rbe2(rbe2, model, all_mpcs);
-  // RBE3 thermal expansion is a load, applied in statics only.
-  const bool rbe3_expands = std::ranges::any_of(
-      model.rbe3s, [](const Rbe3 &rbe) { return rbe.alpha > 0.0; });
-  const std::unordered_map<NodeId, double> rbe3_temperatures =
-      use_spc_values && rbe3_expands ? build_nodal_temperature_map(model, sc)
-                                     : std::unordered_map<NodeId, double>{};
+    expand_rbe2(rbe2, model, all_mpcs, rigid_temperatures);
   for (const auto &rbe3 : model.rbe3s)
-    expand_rbe3(rbe3, model, all_mpcs, rbe3_temperatures);
+    expand_rbe3(rbe3, model, all_mpcs, rigid_temperatures);
   if (sc.mpc_set.value != 0) {
     for (const Mpc *mpc : model.mpcs_for_set(sc.mpc_set))
       all_mpcs.push_back(mpc_on_basic_components(*mpc, model));

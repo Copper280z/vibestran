@@ -524,9 +524,10 @@ std::string spring_square(const std::string& case_control, const std::string& re
 }
 
 std::array<double, 6> displacement_of(const SubCaseResults& result, int node) {
-    for (const auto& displacement : result.displacements)
-        if (displacement.node == NodeId{node})
-            return displacement.d;
+    const auto it = std::find_if(result.displacements.begin(), result.displacements.end(),
+                                 [node](const auto& d) { return d.node == NodeId{node}; });
+    if (it != result.displacements.end())
+        return it->d;
     ADD_FAILURE() << "no displacement for grid " << node;
     return {};
 }
@@ -655,4 +656,46 @@ TEST(Rbe3UmAndAlpha, ModesIgnoreThermalExpansion) {
     for (size_t k = 0; k < plain.size(); ++k)
         EXPECT_NEAR(expanding[k].eigenvalue, plain[k].eigenvalue,
                     1e-12 * plain[k].eigenvalue) << k;
+}
+
+TEST(Rbe2Alpha, ExpandingLinkLoadsTheSpringsAndTheSupport) {
+    // RBE2 from fixed grid 1 to grid 2 at r = (2, 1, 0), which sits on
+    // grounded springs k = (1000, 3000, 5000). Expansion e = 1e-5 * 100 moves
+    // grid 2 by e r = (2e-3, 1e-3, 0); the springs pull back with -k u =
+    // (-2, -3, 0), and grid 1's support reacts with (2, 3, 0) and the moment
+    // r x (2, 3, 0) = (0, 0, 4).
+    const std::string deck = R"(SOL 101
+CEND
+SPC=1
+TEMP(LOAD)=3
+DISPLACEMENT=ALL
+SPCFORCES=ALL
+BEGIN BULK
+GRID,1,,0.,0.,0.
+GRID,2,,2.,1.,0.
+CELAS2,1,1000.,2,1
+CELAS2,2,3000.,2,2
+CELAS2,3,5000.,2,3
+RBE2,10,1,123456,2,1.-5
+SPC1,1,123456,1
+TEMPD,3,100.
+ENDDATA
+)";
+    const auto result = solve_forces(BdfParser::parse_string(deck));
+    const auto grid2 = displacement_of(result, 2);
+    const std::array<double, 6> expected{2e-3, 1e-3, 0., 0., 0., 0.};
+    for (size_t d = 0; d < 6; ++d)
+        EXPECT_NEAR(grid2[d], expected[d], 1e-15) << d + 1;
+    const auto* support = force_at(result.spc_forces, 1);
+    ASSERT_NE(support, nullptr);
+    const std::array<double, 6> reaction{2., 3., 0., 0., 0., 4.};
+    for (size_t d = 0; d < 6; ++d)
+        EXPECT_NEAR(support->f[d], reaction[d], 1e-10) << d + 1;
+
+    // TREF at the temperature: no expansion, no load.
+    std::string at_tref = deck;
+    at_tref.replace(at_tref.find("2,1.-5"), 6, "2,1.-5,100.");
+    const auto still = solve_forces(BdfParser::parse_string(at_tref));
+    for (const double value : displacement_of(still, 2))
+        EXPECT_EQ(value, 0.0);
 }

@@ -724,6 +724,43 @@ TEST(Rbe3Expansion, ThermalExpansionIsTheRightHandSide) {
     EXPECT_EQ(rhs_with({}), 0.0);
 }
 
+TEST(Rbe2Expansion, ThermalExpansionOfTheOffsetIsTheTranslationRightHandSide) {
+    // u_m = u_n + theta x r + e r with r = (2, -1, 3) and e = alpha (T - TREF).
+    Model model = make_model_n_nodes(2);
+    model.nodes.at(NodeId{1}).position = Vec3{1.0, 1.0, 0.0};
+    model.nodes.at(NodeId{2}).position = Vec3{3.0, 0.0, 3.0};
+    Rbe2 rbe;
+    rbe.eid = ElementId{5};
+    rbe.gn = NodeId{1};
+    rbe.cm = DofSet::from_nastran_string("123456");
+    rbe.gm = {NodeId{2}};
+    rbe.alpha = 1e-3;
+    rbe.tref = 50.0;
+
+    const auto rhs_with = [&](const std::unordered_map<NodeId, double> &temperatures) {
+        std::vector<Mpc> equations;
+        expand_rbe2(rbe, model, equations, temperatures);
+        EXPECT_EQ(equations.size(), 6u);
+        std::vector<double> rhs(equations.size());
+        std::transform(equations.begin(), equations.end(), rhs.begin(),
+                       [](const Mpc &mpc) { return mpc.rhs; });
+        return rhs;
+    };
+    // Both grids at 150: e = 0.1; rotations do not expand.
+    const auto uniform = rhs_with({{NodeId{1}, 150.}, {NodeId{2}, 150.}});
+    const std::vector<double> expected{0.2, -0.1, 0.3, 0., 0., 0.};
+    for (size_t k = 0; k < 6; ++k)
+        EXPECT_NEAR(uniform[k], expected[k], 1e-15) << k;
+    // The element's temperature is the mean over its grids, a grid without
+    // one at TREF: (250 + 50) / 2 - 50 = 100, e = 0.1 again.
+    const auto mean = rhs_with({{NodeId{1}, 250.}});
+    for (size_t k = 0; k < 6; ++k)
+        EXPECT_NEAR(mean[k], expected[k], 1e-15) << k;
+    // Without temperatures there is no expansion.
+    for (const double value : rhs_with({}))
+        EXPECT_EQ(value, 0.0);
+}
+
 TEST(MpcForceRecovery, CoupledBlockAndChainTransmitLoadsToSupport) {
     // Two coupled constraints tie nodes 2/3 to node 1; node 4 follows 3.
     // Loads 7, 11 and 13 must reach node 1, regardless of row order or

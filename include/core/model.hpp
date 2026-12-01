@@ -658,6 +658,10 @@ struct Rbe2 {
   NodeId gn{0};       // independent node
   DofSet cm;          // constrained DOFs (on dependent nodes)
   std::vector<NodeId> gm; // dependent nodes
+  /// ALPHA: thermal expansion coefficient; 0 means no thermal expansion.
+  double alpha{0.0};
+  /// TREF: the temperature at which the element has no thermal expansion.
+  double tref{0.0};
 };
 
 /// One weight group in an RBE3

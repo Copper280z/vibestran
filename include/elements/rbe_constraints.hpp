@@ -13,10 +13,16 @@ namespace vibestran {
 /// rigid-body MPCs coupling gm to the independent node gn.
 /// Rotation DOFs that are already constrained (solid-only nodes) are skipped
 /// by not generating MPCs for them; the solver will silently skip them.
-/// @param rbe    The RBE2 definition.
-/// @param model  Used to look up node positions.
-/// @param out    Appended with the generated MPC equations.
-void expand_rbe2(const Rbe2& rbe, const Model& model, std::vector<Mpc>& out);
+/// With ALPHA and nodal temperatures, each dependent grid also moves by the
+/// free thermal expansion alpha (T - TREF) r of its offset r from gn, the
+/// right-hand side of its translation equations; T is the average
+/// temperature of the element's grids (TREF for a grid without one).
+/// @param rbe          The RBE2 definition.
+/// @param model        Used to look up node positions.
+/// @param out          Appended with the generated MPC equations.
+/// @param temperatures Nodal temperatures for thermal expansion; empty for none.
+void expand_rbe2(const Rbe2& rbe, const Model& model, std::vector<Mpc>& out,
+                 const std::unordered_map<NodeId, double>& temperatures = {});
 
 /// Expand an RBE3 element into MPC equations.
 /// Generates one MPC per constrained DOF in rbe.refc, expressing the reference

@@ -65,7 +65,8 @@ independent comparisons.
   grid (`PARAM,EPZERO`, `PARAM,AUTOSPC,NO`). RBE3 takes `UM` (the complete dependent set, as
   many components as REFC) and `ALPHA`/`TREF`: in statics the independent grids' motion is
   fitted after removing the free expansion α(T − TREF)·r about the reference grid, T being the
-  mean temperature of the element's grids. RBE2's ALPHA is read but not applied.
+  mean temperature of the element's grids. RBE2 takes ALPHA and TREF after its grids, and each
+  dependent grid also moves by α(T − TREF)·r from GN.
 - **Coordinate systems**: CORD1R/C/S, CORD2R/C/S; GRDSET defaults.
 - **Mass**: consistent by default, unlike Nastran; `PARAM,COUPMASS,-1` gives lumped mass (HRZ
   for continuum elements). Massless DOFs are condensed exactly in the eigensolver.

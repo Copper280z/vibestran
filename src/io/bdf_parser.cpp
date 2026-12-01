@@ -3434,14 +3434,34 @@ void BdfParser::process_rbe2(ParseContext &ctx,
   rbe.gn  = NodeId(parse_int(f[2], ctx.line_num));
   rbe.cm  = DofSet::from_int(parse_int(f[3], ctx.line_num));
 
-  for (size_t i = 4; i < f.size(); ++i) {
+  // GM1, GM2, ..., then ALPHA and TREF: the first real ends the grid list.
+  size_t i = 4;
+  for (; i < f.size(); ++i) {
     if (f[i].empty())
       continue;
-    // A real number after the grids is ALPHA, which ends the list.
     if (parse_real(without_blanks(f[i])))
       break;
     rbe.gm.push_back(NodeId(parse_int(f[i], ctx.line_num)));
   }
+  if (rbe.gm.empty())
+    throw ParseError(std::format("Line {}: RBE2 {} has no dependent grids",
+                                 ctx.line_num, rbe.eid.value));
+  std::vector<double> reals;
+  for (; i < f.size(); ++i)
+    if (!f[i].empty())
+      reals.push_back(parse_double(f[i], ctx.line_num));
+  if (reals.size() > 2)
+    throw ParseError(std::format(
+        "Line {}: RBE2 {}: unexpected '{}' after ALPHA and TREF", ctx.line_num,
+        rbe.eid.value, reals[2]));
+  if (!reals.empty()) {
+    rbe.alpha = reals[0];
+    if (rbe.alpha < 0.0)
+      throw ParseError(std::format("Line {}: RBE2 {}: ALPHA {} is negative",
+                                   ctx.line_num, rbe.eid.value, rbe.alpha));
+  }
+  if (reals.size() == 2)
+    rbe.tref = reals[1];
 
   ctx.model.rbe2s.push_back(std::move(rbe));
 }

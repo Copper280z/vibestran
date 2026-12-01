@@ -13,33 +13,65 @@
 
 namespace vibestran {
 
-// RBE2 rigid-body constraint: gm moves with gn as a rigid body.
-void expand_rbe2(const Rbe2& rbe, const Model& model, std::vector<Mpc>& out) {
+namespace {
+
+// The temperature change a rigid element's ALPHA acts on: the mean over its
+// grids less TREF. A grid without a temperature is at TREF.
+double rigid_temperature_change(
+    std::vector<NodeId> grids, const double tref,
+    const std::unordered_map<NodeId, double>& temperatures) {
+    std::sort(grids.begin(), grids.end(),
+              [](NodeId a, NodeId b) { return a.value < b.value; });
+    grids.erase(std::unique(grids.begin(), grids.end()), grids.end());
+    double sum = 0.0;
+    for (const NodeId grid : grids) {
+        const auto it = temperatures.find(grid);
+        sum += it != temperatures.end() ? it->second : tref;
+    }
+    return sum / static_cast<double>(grids.size()) - tref;
+}
+
+} // namespace
+
+// RBE2 rigid-body constraint: gm moves with gn as a rigid body, plus the
+// free thermal expansion of its offset when the element has ALPHA.
+void expand_rbe2(const Rbe2& rbe, const Model& model, std::vector<Mpc>& out,
+                 const std::unordered_map<NodeId, double>& temperatures) {
     const Vec3 pos_n = model.node(rbe.gn).position;
+    double strain = 0.0;
+    if (rbe.alpha > 0.0 && !temperatures.empty()) {
+        std::vector<NodeId> grids{rbe.gn};
+        grids.insert(grids.end(), rbe.gm.begin(), rbe.gm.end());
+        strain = rbe.alpha *
+                 rigid_temperature_change(std::move(grids), rbe.tref, temperatures);
+    }
 
     for (NodeId gm : rbe.gm) {
         const Vec3 pos_m = model.node(gm).position;
         Vec3 r{pos_m.x - pos_n.x, pos_m.y - pos_n.y, pos_m.z - pos_n.z};
         MpcSetId sid{0};
 
-        auto make_mpc = [&](std::initializer_list<MpcTerm> terms) {
+        auto make_mpc = [&](std::initializer_list<MpcTerm> terms,
+                            const double rhs = 0.0) {
             Mpc mpc;
             mpc.sid = sid;
             mpc.terms = std::vector<MpcTerm>(terms);
+            mpc.rhs = rhs;
             out.push_back(std::move(mpc));
         };
 
+        // u_m = u_n + theta_n x r + strain r
         if (rbe.cm.has(1)) {
             make_mpc({{gm, 1, +1.0}, {rbe.gn, 1, -1.0},
-                      {rbe.gn, 5, -r.z}, {rbe.gn, 6, +r.y}});
+                      {rbe.gn, 5, -r.z}, {rbe.gn, 6, +r.y}}, strain * r.x);
         }
         if (rbe.cm.has(2)) {
             make_mpc({{gm, 2, +1.0}, {rbe.gn, 2, -1.0},
-                      {rbe.gn, 4, +r.z}, {rbe.gn, 6, -r.x}});
+                      {rbe.gn, 4, +r.z}, {rbe.gn, 6, -r.x}}, strain * r.y);
         }
         if (rbe.cm.has(3)) {
             make_mpc({{gm, 3, +1.0}, {rbe.gn, 3, -1.0},
-                      {rbe.gn, 4, -r.y}, {rbe.gn, 5, +r.x}});
+                      {rbe.gn, 4, -r.y}, {rbe.gn, 5, +r.x}}, strain * r.z);
         }
         if (rbe.cm.has(4))
             make_mpc({{gm, 4, +1.0}, {rbe.gn, 4, -1.0}});
@@ -70,22 +102,14 @@ struct Rbe3Column {
 
 using DofKey = std::pair<NodeId, int>; // grid, 1-based basic component
 
-// The temperature change alpha acts on: the mean over the element's grids
-// less TREF. A grid without a temperature is at TREF.
+// The temperature change an RBE3's ALPHA acts on, over the reference and
+// independent grids.
 double rbe3_temperature_change(
     const Rbe3& rbe, const std::unordered_map<NodeId, double>& temperatures) {
     std::vector<NodeId> grids{rbe.ref_node};
     for (const auto& group : rbe.weight_groups)
         grids.insert(grids.end(), group.nodes.begin(), group.nodes.end());
-    std::sort(grids.begin(), grids.end(),
-              [](NodeId a, NodeId b) { return a.value < b.value; });
-    grids.erase(std::unique(grids.begin(), grids.end()), grids.end());
-    double sum = 0.0;
-    for (const NodeId grid : grids) {
-        const auto it = temperatures.find(grid);
-        sum += it != temperatures.end() ? it->second : rbe.tref;
-    }
-    return sum / static_cast<double>(grids.size()) - rbe.tref;
+    return rigid_temperature_change(std::move(grids), rbe.tref, temperatures);
 }
 
 // The basic DOF that stands for each UM component as an equation's pivot:
