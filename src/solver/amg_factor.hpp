@@ -22,14 +22,20 @@ public:
     virtual void values_changed() = 0;
 };
 
+// Whether a system's values may be replaced on its pattern (refactor()). One that is
+// solved and discarded lets its engine release the hierarchy's fp64 levels as the
+// engine takes them (AmgHierarchy::allow_release); a refactor() of it builds anew.
+enum class AmgUse { Refactorable, Once };
+
 class AmgSystem {
 public:
-    using EngineFactory = std::function<std::unique_ptr<AmgEngine>(const ScaledAmgMatrix&, const AmgHierarchy&)>;
+    // The engine may release what the hierarchy allows, and nothing otherwise.
+    using EngineFactory = std::function<std::unique_ptr<AmgEngine>(const ScaledAmgMatrix&, AmgHierarchy&)>;
 
     // modes, when given, describe k's equations (near_nullspace.hpp).
     AmgSystem(const SparseMatrixBuilder::CsrData& k, double tolerance, EngineFactory make,
-        std::shared_ptr<const NearNullspace> modes = nullptr)
-        : tolerance_(tolerance), make_(std::move(make)), modes_(std::move(modes)) {
+        std::shared_ptr<const NearNullspace> modes = nullptr, AmgUse use = AmgUse::Refactorable)
+        : tolerance_(tolerance), make_(std::move(make)), modes_(std::move(modes)), use_(use) {
         if (modes_ && modes_->rows() != k.n)
             throw SolverError(std::format("AMG PCG: near-nullspace of {} equations for a {}-equation matrix", modes_->rows(), k.n));
         build(k);
@@ -52,7 +58,7 @@ public:
     // values were rebuilt; false when the hierarchy was built again.
     bool refactor(const SparseMatrixBuilder::CsrData& k) {
         const auto start = std::chrono::steady_clock::now();
-        if (!stale_) {
+        if (!stale_ && !hierarchy_->releasable()) {
             auto scaled = std::make_unique<ScaledAmgMatrix>(k);
             if (hierarchy_->rebuild(scaled->matrix)) {
                 // In place: engines refer to this object.
@@ -77,13 +83,15 @@ private:
         scaled_ = std::make_unique<ScaledAmgMatrix>(k);
         hierarchy_ = std::make_unique<AmgHierarchy>(scaled_->matrix, modes_.get(), scaled_->scale);
         log_debug("[amg-pcg] " + hierarchy_->describe());
+        // A diagnostic for the model-class suite, on request: a dozen host cycles, not
+        // counted as setup. It reads the fp64 levels, so they are kept for it.
+        const bool probed = std::getenv("VIBESTRAN_AMG_PROBE") != nullptr;
+        if (use_ == AmgUse::Once && !probed) hierarchy_->allow_release();
         engine_ = make_(*scaled_, *hierarchy_);
         fresh_iterations_ = -1;
         stale_ = rebuilt_ = false;
         setup_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        // A diagnostic for the model-class suite, on request: a dozen host cycles, not
-        // counted as setup.
-        if (std::getenv("VIBESTRAN_AMG_PROBE")) {
+        if (probed) {
             const auto probe = probe_amg_cycle(*hierarchy_);
             log_debug(std::format("[amg-pcg] cycle probe: valid={} asymmetry={:.3e} min_energy={:.3e} max_energy={:.6f} "
                 "contraction={:.6f} last_contraction={:.6f}", probe.valid(), probe.asymmetry, probe.min_energy,
@@ -94,6 +102,7 @@ private:
     double tolerance_;
     EngineFactory make_;
     std::shared_ptr<const NearNullspace> modes_;
+    AmgUse use_;
     std::unique_ptr<ScaledAmgMatrix> scaled_;
     std::unique_ptr<AmgHierarchy> hierarchy_;
     std::unique_ptr<AmgEngine> engine_;

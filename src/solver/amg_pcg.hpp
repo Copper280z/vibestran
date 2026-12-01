@@ -34,8 +34,6 @@
 #include <vector>
 
 namespace vibestran::detail {
-using AmgHostCsr = amgcl::backend::builtin<double, int, int>::matrix;
-
 // D^-1/2 K D^-1/2 as full CSR with sorted rows and exact zeros removed.
 // Lower-triangle storage is expanded here, in parallel, without an
 // intermediate full copy. A row with no stiffness at all (a DOF nothing connects to)
@@ -155,8 +153,7 @@ public:
             if (by_mode && levels.empty()) level.tentative = by_mode->patches();
             amgcl::backend::sort_rows(*level.P);
             amgcl::backend::sort_rows(*level.R);
-            a = coarsening_.coarse_operator(*a, *level.P, *level.R);
-            amgcl::backend::sort_rows(*a);
+            a = amg_galerkin(*a, *level.P, *level.R);
             levels.push_back(std::move(level));
         }
         levels.push_back({a, nullptr, nullptr, {}});
@@ -182,10 +179,7 @@ public:
                 amgcl::backend::sort_rows(*level.P);
                 amgcl::backend::sort_rows(*level.R);
             }
-            if (level.P) {
-                a = coarsening_.coarse_operator(*a, *level.P, *level.R);
-                amgcl::backend::sort_rows(*a);
-            }
+            if (level.P) a = amg_galerkin(*a, *level.P, *level.R);
         }
         if (!coarse_inverse.empty()) factor_coarse();
         return true;
@@ -194,6 +188,29 @@ public:
     std::vector<AmgLevel> levels;
     // Dense inverse of the coarsest operator, row-major (it is symmetric).
     std::vector<double> coarse_inverse;
+
+    // A system that solves with these values and never rebuilds them lets its engine
+    // release each level once the engine has its own copy: the fp64 levels are
+    // otherwise held beside it for as long as the solve lasts. A released level can no
+    // longer be described, probed or rebuilt.
+    void allow_release() noexcept { releasable_ = true; }
+    [[nodiscard]] bool releasable() const noexcept { return releasable_; }
+    void release_prolongation(std::size_t l) {
+        levels[l].P.reset();
+        levels[l].tentative.reset();
+    }
+    void release_restriction(std::size_t l) { levels[l].R.reset(); }
+    // Of the finest level, whose operator is the equilibrated matrix the Krylov
+    // iteration reads, only the column indices: the engine reads it through lists of
+    // its own, made before its cycle.
+    void release_operator(std::size_t l) {
+        if (l > 0) {
+            levels[l].A.reset();
+            return;
+        }
+        delete[] levels[l].A->col;
+        levels[l].A->col = nullptr;
+    }
 
     bool coarse_direct() const { return !coarse_inverse.empty(); }
     std::string describe() const {
@@ -251,6 +268,7 @@ private:
     amgcl::coarsening::smoothed_aggregation<amgcl::backend::builtin<double, int, int>> coarsening_;
     unsigned coarse_enough_;
     bool system_;
+    bool releasable_{false};
 };
 
 // One V-cycle with one pre- and one post-smoothing step, starting from a zero

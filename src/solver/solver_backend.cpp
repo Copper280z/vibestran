@@ -610,7 +610,8 @@ CpuPCGSolverBackend::solve(const SparseMatrixBuilder::CsrData &K_csr, const std:
     throw SolverError("Stiffness matrix is empty — no free DOFs");
   if (static_cast<int>(F.size()) != K_csr.n)
     throw SolverError(std::format("Force vector size {} != matrix size {}", F.size(), K_csr.n));
-  detail::AmgSystem system(K_csr, tolerance_, detail::amg_cpu_engine(max_iters_), near_nullspace());
+  detail::AmgSystem system(K_csr, tolerance_, detail::amg_cpu_engine(max_iters_), near_nullspace(),
+                           detail::AmgUse::Once);
   auto result = system.solve(K_csr, F);
   if (auto e = accept_amg(result)) {
     if (!Eigen::Map<const Eigen::VectorXd>(result.solution.data(), K_csr.n).allFinite())

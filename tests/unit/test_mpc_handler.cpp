@@ -4,6 +4,7 @@
 #include "core/dof_map.hpp"
 #include "core/mpc_handler.hpp"
 #include "core/model.hpp"
+#include "core/sparse_matrix.hpp"
 #include "elements/rbe_constraints.hpp"
 #include "io/bdf_parser.hpp"
 #include <gtest/gtest.h>
@@ -14,6 +15,8 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <utility>
+#include <vector>
 
 using namespace vibestran;
 
@@ -132,6 +135,87 @@ TEST(MpcHandler, RigidTranslationConstraint) {
     // One should be 0 (independent), one CONSTRAINED_DOF (dependent)
     EXPECT_TRUE((r2 == 0 && r3 == CONSTRAINED_DOF) ||
                 (r3 == 0 && r2 == CONSTRAINED_DOF));
+}
+
+// ── reduced_equations: the rows an element's matrix reaches ─────────────────
+// Assembly by windows of rows skips an element in a window none of its equations is
+// in, so reduced_equations() must name every equation apply_to_stiffness() hands the
+// builder: one left out would leave that row without the element's stiffness. Six
+// nodes with T1 only; node 1 fixed, u6 = u2 + 2 u3, u5 = u4.
+TEST(MpcHandler, ReducedEquationsAreTheOnesStiffnessIsAssembledTo) {
+    Model model = make_model_n_nodes(6);
+    DofMap dof_map = make_full_dof_map(model);
+    {
+        std::vector<std::pair<NodeId, int>> c;
+        for (int n = 1; n <= 6; ++n)
+            for (int d = 1; d < 6; ++d)
+                c.emplace_back(NodeId{n}, d);
+        dof_map.constrain_batch(c);
+    }
+    dof_map.constrain(NodeId{1}, 0);
+    Mpc first, second;
+    first.sid = second.sid = MpcSetId{1};
+    first.terms = {{NodeId{6}, 1, 1.0}, {NodeId{2}, 1, -1.0}, {NodeId{3}, 1, -2.0}};
+    second.terms = {{NodeId{5}, 1, 1.0}, {NodeId{4}, 1, -1.0}};
+    MpcHandler handler;
+    std::vector<const Mpc*> ptrs = {&first, &second};
+    handler.build(ptrs, dof_map);
+    ASSERT_EQ(handler.num_reduced(), 3);
+
+    const auto eq = [&](int node) { return handler.full_dof_map().eq_index(NodeId{node}, 0); };
+    // The rows and columns of what an element with these nodes assembles, from a
+    // matrix with no zero and no cancellation in T' Ke T.
+    const auto assembled = [&](const std::vector<int>& nodes) {
+        std::vector<EqIndex> gdofs(nodes.size());
+        std::ranges::transform(nodes, gdofs.begin(), eq);
+        const auto n = gdofs.size();
+        std::vector<double> ke(n * n);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) ke[i * n + j] = (i == j ? 10.0 * double(n) : 1.0) + 0.25 * double(i + j);
+        SparseMatrixBuilder builder(handler.num_reduced());
+        handler.apply_to_stiffness(gdofs, ke, builder);
+        std::vector<EqIndex> reached;
+        for (const Triplet& t : builder.triplets()) {
+            reached.push_back(t.row);
+            reached.push_back(t.col);
+        }
+        std::ranges::sort(reached);
+        reached.erase(std::unique(reached.begin(), reached.end()), reached.end());
+        std::vector<EqIndex> named;
+        handler.reduced_equations(gdofs, named);
+        std::ranges::sort(named);
+        return std::pair{reached, named};
+    };
+
+    // No dependent DOF: its own equations, and none for the fixed node.
+    {
+        const auto [reached, named] = assembled({1, 2, 3});
+        EXPECT_EQ(reached.size(), 2u);
+        EXPECT_EQ(named, reached);
+    }
+    // A dependent DOF brings in the independents of its constraint, which need not be
+    // the element's own: node 6 reaches the equations of nodes 2 and 3.
+    {
+        const auto [reached, named] = assembled({4, 6});
+        EXPECT_EQ(reached.size(), 3u);
+        EXPECT_EQ(named, reached);
+    }
+    // A dependent DOF beside its own independent: one equation, named once.
+    {
+        const auto [reached, named] = assembled({5, 4});
+        EXPECT_EQ(reached.size(), 1u);
+        EXPECT_EQ(named, reached);
+    }
+    // A degenerate element with a node twice assembles (i, j) and (j, i) to the same
+    // row, so its equation is named once for each: the bound on a row's triplets
+    // counts them.
+    {
+        std::vector<EqIndex> named;
+        const std::vector<EqIndex> gdofs{eq(2), eq(3), eq(2), eq(1)};
+        handler.reduced_equations(gdofs, named);
+        EXPECT_EQ(named.size(), 3u);
+        EXPECT_EQ(std::ranges::count(named, handler.reduced_index(eq(2))), 2);
+    }
 }
 
 // ── Test 3: Multi-term constraint u1 + 2*u2 + 3*u3 = 0 ──────────────────────

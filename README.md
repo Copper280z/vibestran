@@ -133,7 +133,7 @@ Optional backends are detected at configure time.
 | HDF5 | For magnetics | VTKHDF results; without it the magnetic solutions are unavailable |
 | CHOLMOD (SuiteSparse) | No | `cpu-eigen` backend off macOS |
 | TBB | No | Parallel execution |
-| CUDA toolkit ≥ 11, cuDSS ≥ 0.7 | No | CUDA backends |
+| CUDA toolkit ≥ 11, cuDSS ≥ 0.8 | No | CUDA backends; an older cuDSS is reported at configure time and they are left out |
 | Vulkan SDK, `glslc`, `xxd` | No | Vulkan backend |
 
 On Ubuntu 24.04, install cuDSS from NVIDIA's local repo deb:
@@ -182,6 +182,11 @@ during the solve when the hierarchy doesn't fit. `--amg-modes` picks the AMG nea
 modes, `rigid` leaves those out, and `constant` uses half the memory but fails on thin
 shells and solids. It changes speed and memory, never the solution. cuDSS's device limit is
 `VIBESTRAN_CUDSS_DEVICE_MEMORY_MIB`. See [PCG_LARGE_DECKS.md](PCG_LARGE_DECKS.md).
+
+A SOL 101 stiffness matrix whose element contributions would take more than a quarter of
+physical memory before they are summed is assembled a window of rows at a time, each
+window within an eighth. The matrix is the same bit for bit, for about 2% more run time.
+`VIBESTRAN_ASSEMBLY_MEMORY_MIB` sets both limits.
 
 ### Solution accuracy
 

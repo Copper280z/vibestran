@@ -228,6 +228,47 @@ TEST(AmgCpuSolve, RefactorSolvesTheNewValuesOnTheOldPattern) {
     EXPECT_LE(relative_difference(result.solution, r.u), 1e-7);
 }
 
+// A system that is solved and discarded lets the cycle release each fp64 level as it
+// takes it. That is storage only: the iterations and the solution are the same to the
+// bit, a second load is solved from what is left, and new values, which the released
+// levels can no longer be rebuilt for, get a hierarchy of their own.
+TEST(AmgCpuSolve, ASystemUsedOnceReleasesItsLevelsAndSolvesTheSameToTheBit) {
+    for (const auto& bulk : decks()) {
+        const auto r = assemble(bulk);
+        SCOPED_TRACE(std::format("n={}", r.k.n));
+        detail::AmgSystem kept(r.k, 1e-8, detail::amg_cpu_engine(5000), r.modes);
+        detail::AmgSystem once(r.k, 1e-8, detail::amg_cpu_engine(5000), r.modes, detail::AmgUse::Once);
+        ASSERT_GT(once.hierarchy().levels.size(), 1u);
+        for (std::size_t l = 0; l < once.hierarchy().levels.size(); ++l) {
+            const auto& level = once.hierarchy().levels[l];
+            EXPECT_FALSE(level.P) << "level " << l;
+            EXPECT_FALSE(level.R) << "level " << l;
+            EXPECT_EQ(level.A != nullptr, l == 0) << "level " << l;
+            EXPECT_TRUE(kept.hierarchy().levels[l].A) << "level " << l;
+        }
+        EXPECT_EQ(once.hierarchy().levels.front().A->col, nullptr);
+
+        const auto reversed = [&] {
+            auto f = r.f;
+            std::ranges::reverse(f);
+            return f;
+        }();
+        for (const auto& f : {r.f, reversed}) {
+            const auto expected = kept.solve(r.k, f);
+            const auto result = once.solve(r.k, f);
+            EXPECT_TRUE(result.refinement.converged);
+            EXPECT_EQ(result.iterations, expected.iterations);
+            EXPECT_TRUE(result.solution == expected.solution);
+        }
+
+        const auto changed = test::with_stiff_bands(r.k, r.u);
+        EXPECT_FALSE(once.refactor(changed.k)) << "rebuilt levels that were released";
+        const auto result = once.solve(changed.k, changed.f);
+        EXPECT_TRUE(result.refinement.converged);
+        EXPECT_LE(relative_difference(result.solution, r.u), 1e-7);
+    }
+}
+
 // Blocks fixed by the matrix and sums in a fixed order: thread count is not an input.
 TEST(AmgCpuSolve, IsBitwiseIndependentOfTheThreadCount) {
 #ifdef _OPENMP

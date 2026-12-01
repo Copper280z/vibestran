@@ -226,7 +226,8 @@ else
 endif
 
 # ── CUDA sparse solver backend (optional) ────────────────────────────────────
-# Requires: CUDA toolkit >= 11.0 with cuDSS >= 0.7.
+# Requires: CUDA toolkit >= 11.0 with cuDSS >= 0.8 (0.8 renamed the reordering and hybrid-memory config names).
+# An older cuDSS is refused at configure time, below, where it would otherwise fail to compile.
 # The CUDA compiler (nvcc) is registered via add_languages(); when it is absent
 # the entire block is skipped and the build proceeds without CUDA support.
 have_cuda_compiler = add_languages('cuda', required: false, native: false)
@@ -314,7 +315,23 @@ if have_cuda_compiler
   _cublas_lib   = cxx.find_library('cublas',   required: false)
   _cusparse_lib = cxx.find_library('cusparse', required: false)
 
-  if _cudart_lib.found() and _cudss_lib.found()
+  # The backends are written to the cuDSS 0.8 API: its types and constructor signatures
+  # do not compile against 0.7 or older. cudss.h has carried CUDSS_VERSION
+  # (major * 10000 + minor * 100 + patch) since before then. Asked of nvcc, which
+  # compiles the backends: cudss.h includes cuda_runtime.h, and the host C++ compiler
+  # is not told where the toolkit's headers are.
+  _cudss_is_new_enough = _cudss_lib.found() and meson.get_compiler('cuda').compiles('''
+    #include <cudss.h>
+    #if !defined(CUDSS_VERSION) || CUDSS_VERSION < 800
+    #error "cuDSS is older than 0.8"
+    #endif
+    int main() { return 0; }
+    ''',
+    include_directories : _cudss_inc,
+    name : 'cudss.h is cuDSS 0.8 or newer',
+  )
+
+  if _cudart_lib.found() and _cudss_lib.found() and _cudss_is_new_enough
     cuda_dep = declare_dependency(
       dependencies:        [_cudart_lib, _cudss_lib],
       include_directories: _cudss_inc,
@@ -351,6 +368,9 @@ if have_cuda_compiler
       message('CUDA PCG solver backend: disabled (cublas or cusparse not found)')
       message('CUDA eigensolver backend: disabled (cublas or cusparse not found)')
     endif
+  elif _cudart_lib.found() and _cudss_lib.found()
+    warning('CUDA backends: disabled. cuDSS was found, but cudss.h is missing or older than 0.8, ' +
+            'the API the backends are written to. Install cuDSS 0.8 or newer to build them.')
   else
     message('CUDA sparse solver backend: disabled (cudart/cudss not found)')
   endif
@@ -404,6 +424,7 @@ solver_sources = files(
   # Core
   'src/core/logger.cpp',
   'src/core/threads.cpp',
+  'src/core/host_memory.cpp',
   'src/core/model.cpp',
   'src/core/quality_checks.cpp',
   'src/core/dof_map.cpp',
@@ -438,6 +459,7 @@ solver_sources = files(
   'src/solver/tangent_solver.cpp',
   'src/solver/analysis_support.cpp',
   'src/solver/linear_static.cpp',
+  'src/solver/assembly_memory.cpp',
   'src/solver/near_nullspace.cpp',
   'src/solver/linear_static_pressure.cpp',
   'src/solver/eigensolver_backend.cpp',
@@ -638,6 +660,7 @@ unit_test_sources = files(
   'tests/unit/test_near_nullspace.cpp',
   'tests/unit/test_amg_vcycle.cpp',
   'tests/unit/test_amg_cpu.cpp',
+  'tests/unit/test_amg_products.cpp',
   'tests/unit/test_output_writers.cpp',
   'tests/unit/test_coord_sys.cpp',
   'tests/unit/test_mpc_handler.cpp',
@@ -738,6 +761,14 @@ if run_command(python, '-c', 'import numpy', check: false).returncode() == 0
     suite   : 'e2e',
   )
 endif
+
+# The shear-cube generator's --check rejects wrong answers, and small cubes solve to
+# the exact one.
+test('tet10_shear_cube', python,
+  args    : [files('tools/test_generate_tet10_shear_cube.py'), vibestran_exe],
+  timeout : 60,
+  suite   : 'e2e',
+)
 
 # Integration tests
 integration_test_sources = files(
