@@ -18,7 +18,7 @@ import time
 import h5py
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
-from magnetic_examples import deck
+from decks.magnetic_3d import deck
 
 
 def main():

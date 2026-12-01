@@ -14,13 +14,13 @@ Build with `ninja` from `build`, then from the repository root:
 ```sh
 build/vibestran example_cases/magnetic_uniform.bdf /tmp/magnetic_uniform.F06
 
-python3 tools/magnetic_examples.py loop /tmp/magnetic/loop.bdf --n 12
+python3 tools/decks/magnetic_3d.py loop /tmp/magnetic/loop.bdf --n 12
 build/vibestran /tmp/magnetic/loop.bdf
 
-python3 tools/magnetic_examples.py coil /tmp/magnetic/coil.bdf --n 12 --extent 1.5
+python3 tools/decks/magnetic_3d.py coil /tmp/magnetic/coil.bdf --n 12 --extent 1.5
 build/vibestran /tmp/magnetic/coil.bdf
 
-python3 tools/magnetic_examples.py motor /tmp/magnetic/motor.bdf --n 4 --angle 10 --current 50
+python3 tools/decks/magnetic_3d.py motor /tmp/magnetic/motor.bdf --n 4 --angle 10 --current 50
 build/vibestran /tmp/magnetic/motor.bdf
 ```
 
@@ -378,11 +378,11 @@ about n includes DEPTH. Both nonlinear steel and reversible PMs work in
 planar mode.
 
 ```sh
-python3 tools/magnetic_planar_examples.py winding /tmp/winding2d.bdf --element mixed
+python3 tools/decks/magnetic_planar.py winding /tmp/winding2d.bdf --element mixed
 build/vibestran /tmp/winding2d.bdf
-python3 tools/magnetic_planar_examples.py motor /tmp/motor2d.bdf --n 24 --angle 10 --current 5 --depth .02
+python3 tools/decks/magnetic_planar.py motor /tmp/motor2d.bdf --n 24 --angle 10 --current 5 --depth .02
 build/vibestran /tmp/motor2d.bdf
-python3 tools/magnetic_examples.py uniform /tmp/hex.bdf --element hex
+python3 tools/decks/magnetic_3d.py uniform /tmp/hex.bdf --element hex
 build/vibestran /tmp/hex.bdf
 ```
 
@@ -1284,7 +1284,7 @@ an error that says so.
 
 ### Worked example: a 12-slot, 14-pole motor
 
-`tools/magnetic_motor_example.py` is the reference workflow from an external
+`tools/magnetic/motor_example.py` is the reference workflow from an external
 mesher to plots. It builds a surface-magnet motor with a gmsh cross section:
 12 tooth-wound slots, 7 pole pairs, 1.2 T magnets and the nonlinear steel table
 from the script. It writes the MAGSTAT deck (PAIRGAP air gap, MOTION, DRIVE,
@@ -1292,8 +1292,8 @@ from the script. It writes the MAGSTAT deck (PAIRGAP air gap, MOTION, DRIVE,
 plots:
 
 ```sh
-.venv/bin/pip install -r tools/requirements-magnetic.txt gmsh matplotlib
-.venv/bin/python tools/magnetic_motor_example.py /tmp/motor
+.venv/bin/pip install -r tools/magnetic/requirements.txt gmsh matplotlib
+.venv/bin/python tools/magnetic/motor_example.py /tmp/motor
 ```
 
 There are three subcases:
@@ -1323,7 +1323,7 @@ independent solver or a test bench; the dimensions and steel are illustrative.
 
 ### Worked example: a tubular linear motor
 
-`tools/magnetic_tubular_example.py` is the linear counterpart: a tubular
+`tools/magnetic/tubular_example.py` is the linear counterpart: a tubular
 motor as one pole pitch of the endless stack, from gmsh to plots and an
 animation. The design is the roadmap's reference motor:
 
@@ -1344,7 +1344,7 @@ the phase currents with the pole pitch in field 4. Mid-gap MPROBEs run along
 the pitch.
 
 ```sh
-.venv/bin/python tools/magnetic_tubular_example.py /tmp/tubular
+.venv/bin/python tools/magnetic/tubular_example.py /tmp/tubular
 ```
 
 There are three subcases:
@@ -1383,7 +1383,7 @@ and back-EMF were compared with FEMM in `Magnetic_Validation` (the
 
 ### Worked example: a finite tubular motor
 
-`tools/magnetic_tubular_finite_example.py` models the same motor as a real
+`tools/magnetic/tubular_finite_example.py` models the same motor as a real
 one with ends. One set of three coils (A, −C, B: one pole pitch of stator)
 rides on a rod of five magnets. `--no-steel` leaves out the teeth and the
 shell, so the coils sit in air; the coils and the rod do not change.
@@ -1399,7 +1399,7 @@ tube, and the air beyond the rod's ends, which slides with them. The
 deck needs no other cards or settings for a finite motor.
 
 ```sh
-.venv/bin/python tools/magnetic_tubular_finite_example.py /tmp/finite [--no-steel]
+.venv/bin/python tools/magnetic/tubular_finite_example.py /tmp/finite [--no-steel]
 ```
 
 Both subcases sweep the rod over one electrical period, −20 mm to 20 mm in
@@ -1961,7 +1961,7 @@ rotate selected material regions:
 ```
 
 ```sh
-.venv/bin/python tools/magnetic_sweep.py manifest.json --vibestran build/vibestran --output /tmp/magnetic/sweep
+.venv/bin/python tools/magnetic/sweep.py manifest.json --vibestran build/vibestran --output /tmp/magnetic/sweep
 ```
 
 The sweep runner reads each run's `/MAGSTAT` results with `h5py`, so it runs
@@ -2052,7 +2052,7 @@ Run the 12-slot, 14-pole comparison using the worked example dependencies
 above. This coarse trial exercises the workflow.
 
 ```sh
-.venv/bin/python tools/magnetic_cogging_speed.py /tmp/cogging \
+.venv/bin/python tools/magnetic/cogging_speed.py /tmp/cogging \
   --rpm 600 -600 --mesh-scale 4 --samples-per-cogging 8
 ```
 
@@ -2131,7 +2131,7 @@ uniform field, axis faces, negative radius, features not yet available).
 
 The `magnetic_cli` test (`tests/e2e/test_magnetic_cli.cpp`) runs the
 `vibestran` executable on decks from the standard-library generators in
-`tools/` and reads the HDF5 results through the C API. It checks analytical
+`tools/decks/` and reads the HDF5 results through the C API. It checks analytical
 energies and fields, VTK cell types, planar nodal potentials, nonlinear BH
 energy and H, circuit linkage and inductance identities, exported ampere-turn
 integrals and wire-mesh schemes. It needs no third-party Python packages.
@@ -2141,17 +2141,17 @@ The air-gap and motion tests (`tests/unit/test_air_gap.cpp`,
 [Air gap](#air-gap-pairgap) and [Motion](#motion-motion) on generated rotor
 and stator decks, parsed as a user's deck would be.
 
-The optional `magnetic_vtkhdf` test (`tools/magnetic_vtkhdf_check.py`) loads
+The optional `magnetic_vtkhdf` test (`tools/magnetic/vtkhdf_check.py`) loads
 every block through VTK's own `vtkHDFReader`, as ParaView does, and checks it
 against the raw datasets, at every time step of a MOTION time series; it also
 runs the prepared-deck sweep. It needs the
-packages in `tools/requirements-magnetic.txt`, which it takes from the
+packages in `tools/magnetic/requirements.txt`, which it takes from the
 repository `.venv` when the current interpreter lacks them, and is reported as
 skipped without them:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -r tools/requirements-magnetic.txt
+.venv/bin/pip install -r tools/magnetic/requirements.txt
 ```
 
 Run `meson test --print-errorlogs` and `ninja cppcheck` from `build`.

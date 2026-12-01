@@ -561,7 +561,7 @@ most recent entry.
   the RBE3 10 flake. Body rewritten for the new elements.
 - **CHEXA8 references and orthotropic thermal fix (1,929 -> 1,928).**
   Refined CHEXA8 models of the open shell decks were run in vibestran and
-  MYSTRAN 19 (`SHELL_SOLID_COMPARISON.md`, `tools/solid_reference/`).
+  MYSTRAN 19 (`SHELL_SOLID_COMPARISON.md`, `tools/research/solid_reference/`).
   MYSTRAN's Q1/E21 CHEXA8 is the reference; vibestran's CHEXA8 locks on
   thin curved geometry. Orthotropic free thermal expansion of curved
   shells now uses the anisotropic free strain: the diamond thermal

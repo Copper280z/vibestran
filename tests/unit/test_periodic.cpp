@@ -47,7 +47,7 @@ const std::vector<double> stator_rings{.020, .022, .025, .028, .032, .036};
 constexpr int slot_bands = 3;
 
 // Each tooth coil's phase and polarity from the star of slots, the phase
-// axes at 15 + 120 k electrical degrees (as tools/magnetic_motor_example.py).
+// axes at 15 + 120 k electrical degrees (as tools/magnetic/motor_example.py).
 std::vector<std::pair<int, int>> layout(const Design &d) {
   std::vector<std::pair<int, int>> out;
   for (int tooth = 0; tooth < d.slots; ++tooth) {

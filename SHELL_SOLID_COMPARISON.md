@@ -13,7 +13,7 @@ the diamond-mesh cylinder under pressure, and the two free-thermal-expansion
 cylinders. For each one there is a CHEXA8 model of the same body, refined
 until it converges, run in both solvers.
 
-Generators and drivers are in `tools/solid_reference/`:
+Generators and drivers are in `tools/research/solid_reference/`:
 
 | File | Purpose |
 |---|---|
@@ -26,7 +26,7 @@ The decks use fixed-format fields, since MYSTRAN rejects free-field values
 longer than 16 characters.
 
 ```bash
-cd tools/solid_reference && python3 run_solids.py /tmp/solid_refs
+cd tools/research/solid_reference && python3 run_solids.py /tmp/solid_refs
 ```
 
 ## 1. Which CHEXA8 is a trustworthy reference

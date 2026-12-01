@@ -18,7 +18,7 @@ project('vibestran', 'cpp',
 
 fs     = import('fs')
 python = import('python').find_installation('python3')
-bin2h  = files('tools/bin2h.py')
+bin2h  = files('tools/build_support/bin2h.py')
 
 # ── Compiler setup ────────────────────────────────────────────────────────────
 cxx = meson.get_compiler('cpp')
@@ -587,7 +587,7 @@ vibestran_exe = executable(
 # This is not an external validation dependency or a timed regression test.
 executable(
   'magnetic_wire_benchmark',
-  'tools/magnetic_wire_benchmark.cpp',
+  'tools/magnetic/wire_benchmark.cpp',
   dependencies : solver_lib_dep,
   cpp_args : magnetic_args,
   build_by_default : false,
@@ -597,7 +597,7 @@ executable(
 # ── Tests ────────────────────────────────────────────────────────────────────
 executable(
   'pcg_benchmark',
-  'tools/pcg_benchmark.cpp',
+  'tools/pcg/pcg_benchmark.cpp',
   dependencies : solver_lib_dep,
   build_by_default : false,
   install : false,
@@ -712,14 +712,14 @@ if hdf5_dep.found()
     env     : {
       'VIBESTRAN'        : vibestran_exe.full_path(),
       'VIBESTRAN_PYTHON' : python.full_path(),
-      'VIBESTRAN_TOOLS'  : join_paths(meson.project_source_root(), 'tools'),
+      'VIBESTRAN_DECKS'  : join_paths(meson.project_source_root(), 'tools', 'decks'),
     },
   )
   # Optional: VTK's own VTKHDF reader and the h5py-based sweep tool. Needs the
-  # packages in tools/requirements-magnetic.txt, taken from the repository
+  # packages in tools/magnetic/requirements.txt, taken from the repository
   # .venv when present; reported as skipped (exit 77) otherwise.
   test('magnetic_vtkhdf', python,
-    args    : [files('tools/magnetic_vtkhdf_check.py'), vibestran_exe],
+    args    : [files('tools/magnetic/vtkhdf_check.py'), vibestran_exe],
     timeout : 120,
     suite   : 'e2e',
   )
@@ -728,12 +728,12 @@ endif
 # The AMG suite's acceptance checks reject wrong answers. Needs NumPy.
 if run_command(python, '-c', 'import numpy', check: false).returncode() == 0
   test('amg_model_suite', python,
-    args    : [files('tools/test_amg_model_suite.py')],
+    args    : [files('tools/pcg/test_amg_model_suite.py')],
     timeout : 120,
     suite   : 'e2e',
   )
   test('amg_budget_study', python,
-    args    : [files('tools/test_amg_budget_study.py')],
+    args    : [files('tools/pcg/test_amg_budget_study.py')],
     timeout : 60,
     suite   : 'e2e',
   )
@@ -775,7 +775,7 @@ test('e2e_tests', python,
   timeout : 300,
   suite   : 'e2e',
   args    : [
-    files('tools/e2e_test_runner.py'),
+    files('tools/testing/e2e_test_runner.py'),
     '--solver', vibestran_exe.full_path(),
     '--bdf-dir', join_paths(meson.project_source_root(), 'tests', 'e2e', 'cases'),
     '--results-dir', join_paths(meson.project_build_root(), 'e2e_results'),
@@ -791,7 +791,7 @@ if fs.exists(f06_query)
     timeout : 120,
     suite   : 'e2e',
     args    : [
-      files('tools/f06_query_roundtrip.py'),
+      files('tools/testing/f06_query_roundtrip.py'),
       '--solver', vibestran_exe.full_path(),
       '--query', f06_query,
       '--bdf', join_paths(meson.project_source_root(), 'tests', 'e2e', 'cases',

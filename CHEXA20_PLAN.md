@@ -1,7 +1,7 @@
 # CHEXA20 formulation proposal
 
 Status (2026-10-16): asnl2 is implemented in vibestran (`SolidHexa20`, `src/elements/solid_hexa20.cpp`);
-the MYSTRAN port is to follow. The numbers below come from a numpy prototype (`tools/hex20_prototype/`,
+the MYSTRAN port is to follow. The numbers below come from a numpy prototype (`tools/research/hex20_prototype/`,
 run with `MYSTRAN/.venv/bin/python`) on MYSTRAN's own comparison decks (`MYSTRAN/hexa_msc_comparison/`,
 branch `feat/hexa-modern`); vibestran reproduces them to 2e-6 or better
 (`tests/integration/test_hexa20_reference.cpp`).
@@ -127,7 +127,7 @@ Variants:
 | curved patch, max u error / 1e-3 | 7e-15 | 1.5e-14 | **8.9e-15** | 9.0e-3 | 9.5e-8 | 9.0e-3 |
 | aspect 1e3 rotated, % exact | 100.0 | 100.0 | **100.0** | - | 100.0 | ~0.07 (1500x too flexible) |
 
-Element-level checks for asnl2 (`tools/hex20_prototype/check2.py`, `rank.py`):
+Element-level checks for asnl2 (`tools/research/hex20_prototype/check2.py`, `rank.py`):
 * Curved, off-centre distorted element and a hemisphere-like shell segment (R/t = 250, aspect ratio about
   50): energy of the six constant-strain fields exact to 3e-15 (1.7e-10 at the extreme aspect ratio).
   Nodal forces of constant stress equal the compatible element's to 8e-15.

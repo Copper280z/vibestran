@@ -26,3 +26,6 @@ subprojects/.wraplock
 # Local scratch case directories
 /mitc4_cases/
 /test_cases/
+
+# Python bytecode from the scripts in tools/
+__pycache__/

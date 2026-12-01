@@ -148,7 +148,7 @@ cd build
 ninja
 ninja pcg_benchmark
 cd ..
-python3 tools/generate_pcg_cases.py build/pcg-cases
+python3 tools/decks/pcg_cases.py build/pcg-cases
 ```
 
 On Linux, time the direct magnetic analyses first. The generated examples
@@ -166,7 +166,7 @@ for name in thermal_interface magnetic_winding magnetic_motor magnetic_coil; do
     --capture-deck build/pcg-cases/$name.bdf \
     --capture-prefix build/pcg-cases/$name
 done
-python3 tools/run_pcg_benchmarks.py --binary build/pcg_benchmark \
+python3 tools/pcg/run_pcg_benchmarks.py --binary build/pcg_benchmark \
   --matrices build/pcg-cases --output build/pcg-results --cpu-affinity 0-7
 ```
 

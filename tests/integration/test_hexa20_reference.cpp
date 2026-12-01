@@ -4,7 +4,7 @@
 // (tests/integration/data/hexa20_reference, MSC Nastran input).
 //
 // * Thin-shell benchmarks, one element through the thickness, against the
-//   independent numpy prototype of the formulation (tools/hex20_prototype)
+//   independent numpy prototype of the formulation (tools/research/hex20_prototype)
 //   and against the shell-theory references.  The comments give MYSTRAN's
 //   current CHEXA20, Simcenter Nastran 2412 and ComLab.
 // * Exact solutions: the curved, off-centre-midside patch test, the Lame

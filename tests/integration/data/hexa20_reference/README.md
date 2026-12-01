@@ -13,6 +13,6 @@ They are flat here; the source folder of each is:
 | `robustness` | curved-midside patch, free thermal expansion, linear temperature gradients, rotated and relabelled distorted cantilevers, Lame cylinders at nu = 0.3 and 0.4999, a rotated 1e3:1 element |
 
 The benchmark expectations are the values of the numpy prototype
-(`tools/hex20_prototype/ref_values.py`); the others are exact solutions. The
+(`tools/research/hex20_prototype/ref_values.py`); the others are exact solutions. The
 published references and the values of MYSTRAN, Simcenter Nastran 2412 and
 ComLab are in the test comments, from `MYSTRAN/hexa_msc_comparison/results.md`.

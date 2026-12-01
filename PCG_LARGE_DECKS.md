@@ -23,7 +23,7 @@ file predate this section and use the scalar configuration,
 structural default on 2026-11-04 and `drilling` on 2026-11-05: see "The default"
 below.
 
-Tuning on one deck overfits, so `tools/amg_model_suite.py` judges the AMG setup
+Tuning on one deck overfits, so `tools/pcg/amg_model_suite.py` judges the AMG setup
 by how iterations grow with refinement in each class of model, iterations ~
 h^-p. Raw results are in `benchmarks/pcg/amg-model-suite-20261103.json`.
 
@@ -126,8 +126,8 @@ changes: `magnetic-motor` 79 / 112 / 147 and `magnetic-coil`
 Reproduce, on the benchmark machine:
 
 ```bash
-python3 tools/amg_model_suite.py run --binary build/vibestran --work /tmp/amg-suite --results r.jsonl --modes rigid,constant --direct --require-solved rigid
-python3 tools/amg_model_suite.py report r.jsonl
+python3 tools/pcg/amg_model_suite.py run --binary build/vibestran --work /tmp/amg-suite --results r.jsonl --modes rigid,constant --direct --require-solved rigid
+python3 tools/pcg/amg_model_suite.py report r.jsonl
 ```
 
 ## Validity and the Priority 0 baseline
@@ -247,11 +247,11 @@ so below that the backend does not start and says so. The CUDA tests hold real d
 memory to force each transition. Vulkan plans the same way, without the probe, and a
 failed buffer there is a reported error.
 
-**Acceptance now means something.** `tools/amg_model_suite.py` requires complete
+**Acceptance now means something.** `tools/pcg/amg_model_suite.py` requires complete
 matching equations and reactions, an identical assembled K and F (by hash), finite
 values, and explicit limits, separately for translations and rotations, on strain
 energy, on the residual and on reactions. It exits nonzero when a required check
-fails. `tools/test_amg_model_suite.py` feeds it wrong answers.
+fails. `tools/pcg/test_amg_model_suite.py` feeds it wrong answers.
 
 The first run of these checks failed solid-thin and stiffened-panel against a plain
 direct solve. An extended-precision refinement showed the PCG solutions were right,
@@ -271,7 +271,7 @@ aspect ratio improves as it refines. rbe-assembly's p is 1.19 by this measure.
 
 Measured on 2026-11-04 on the Titan V at the commit and working-tree patch in the
 manifest. Rigid needs about twice the device memory, so resident times alone flatter
-it. `tools/amg_budget_study.py` runs both methods at identical absolute budgets: both
+it. `tools/pcg/amg_budget_study.py` runs both methods at identical absolute budgets: both
 resident, rigid at 90, 75 and 50% of its fine rows, rigid's fixed state not fitting,
 and neither fitting. The scripts and manifest are in `benchmarks/pcg/amg-budget-20261104/`;
 every sample, log, the patch and the binaries stay in `~/pcg-perf/budget-20261104/` on
@@ -1056,7 +1056,7 @@ previous section's runs → this change:
 The six motor runs converge in **11 Newton iterations**. Compared with CPU
 direct, their fields and circuits have maximum relative error
 **2.357e-12**, and torque differs by at most **3.065e-14**. All pass
-`tools/verify_pcg_motor_outputs.py` at 1e-8.
+`tools/pcg/verify_pcg_motor_outputs.py` at 1e-8.
 
 New tests cover the zero-guess cycle, same-pattern and changed-pattern
 refactor, multi-column factor solves, and far-off-diagonal transposed
@@ -1072,7 +1072,7 @@ local Accelerate build compiles out. The earlier Vulkan AMG test's 8 MiB budget 
 fixed device state and so tested the host fallback; it now uses 13 MiB.
 
 [Samples, baseline runs, experiments, complete analyses and motor comparisons](benchmarks/pcg/titan-v-amg-engine-20261102.json)
-are retained. `tools/pcg_benchmark --factor` and `--refactor-from FILE` time
+are retained. `build/pcg_benchmark --factor` and `--refactor-from FILE` time
 factor reuse.
 
 ## Device-owned spill: previous implementation
@@ -1230,15 +1230,15 @@ Build in `build` with `ninja` and `ninja pcg_benchmark`. Using the captured
 physical systems described below:
 
 ```sh
-OMP_NUM_THREADS=8 python3 tools/run_device_spill_benchmarks.py \
+OMP_NUM_THREADS=8 python3 tools/pcg/run_device_spill_benchmarks.py \
   --binary build/pcg_benchmark --matrices build/pcg-large-cases \
   --output build/pcg-large-results/device-spill --repeats 3 --timeout 300
 ```
 
 Use `--baseline PATH` to include equal-budget controls from a preserved earlier
-executable. `tools/run_large_pcg_analyses.py --spill-budgets FILE` accepts a JSON
+executable. `tools/pcg/run_large_pcg_analyses.py --spill-budgets FILE` accepts a JSON
 mapping from case to backend to integer MiB for complete analyses.
-`tools/verify_pcg_motor_outputs.py` compares HDF5 physics outputs with CPU direct.
+`tools/pcg/verify_pcg_motor_outputs.py` compares HDF5 physics outputs with CPU direct.
 
 [Replay samples, budgets, commands and complete analyses](benchmarks/pcg/titan-v-device-spill-20261102.json),
 [profiler counters and GPU tests](benchmarks/pcg/titan-v-device-spill-profile-20261102.json), and
@@ -1358,7 +1358,7 @@ preconditioner is not used. Physical VRAM was not exhausted.
 Reproduce with:
 
 ```sh
-OMP_NUM_THREADS=8 python3 tools/run_pcg_residency_benchmarks.py \
+OMP_NUM_THREADS=8 python3 tools/pcg/run_pcg_residency_benchmarks.py \
   --binary build/pcg_benchmark --matrices build/pcg-large-cases \
   --output build/pcg-large-results/row-residency --repeats 3 --timeout 300
 ```
@@ -1466,7 +1466,7 @@ Gmsh 4.15.2), then prepare the static operating point and thermal deck:
 
 ```sh
 .venv/bin/python Magnetic_Validation/mesh_study.py decks build/pcg-large-cases --mesh tri:0.225
-python3 tools/prepare_large_pcg_cases.py \
+python3 tools/decks/large_pcg_cases.py \
   --motor build/pcg-large-cases/tri_0.225/motor.bdf --output build/pcg-large-cases
 ```
 
@@ -1483,10 +1483,10 @@ for name in thermal227k motor218k; do
 done
 timeout 180s taskset -c 0-7 build/vibestran --backend=cpu \
   --dump-system=build/pcg-large-cases/plate plate262k.bdf build/pcg-large-cases/plate.f06
-python3 tools/run_large_pcg_benchmarks.py --binary build/pcg_benchmark \
+python3 tools/pcg/run_large_pcg_benchmarks.py --binary build/pcg_benchmark \
   --matrices build/pcg-large-cases --output build/pcg-large-results/screen \
   --backends cpu,cuda-pcg,cuda-pcg-mixed,vulkan --timeout 120
-python3 tools/run_large_pcg_benchmarks.py --binary build/pcg_benchmark \
+python3 tools/pcg/run_large_pcg_benchmarks.py --binary build/pcg_benchmark \
   --matrices build/pcg-large-cases --output build/pcg-large-results/repeated \
   --successful-from build/pcg-large-results/screen/updated-results.json \
   --backends cuda-pcg,cuda-pcg-mixed,vulkan --only resident --repeats 3 --timeout 120
@@ -1513,7 +1513,7 @@ The earlier pre-AMG results are retained in
 For the complete-deck sequence (240-second limit per process):
 
 ```sh
-OMP_NUM_THREADS=8 python3 tools/run_large_pcg_analyses.py \
+OMP_NUM_THREADS=8 python3 tools/pcg/run_large_pcg_analyses.py \
   --binary build/vibestran --decks build/pcg-large-cases \
   --plate plate262k.bdf --output build/pcg-large-results/analyses
 ```

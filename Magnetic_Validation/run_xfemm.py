@@ -19,7 +19,7 @@ Cases:
 - magnet: the same core with a magnet in the yoke, saturating steel, the
   coil at -4, 0 and +4 A.
 - motor: the 12-slot, 14-pole surface-magnet motor of
-  tools/magnetic_motor_example.py with dense saturating steel: rated
+  tools/magnetic/motor_example.py with dense saturating steel: rated
   torque and phase linkage over an electrical period, cogging over a
   cogging period, no-load phase linkage, and the radial flux density in
   the gap. The whole machine with the air-gap element (vibestran PAIRGAP,
@@ -38,7 +38,7 @@ Cases:
   back-EMF per unit speed at each position against tubular_pitch's FEMM
   solves (and vibestran's with the gap meshed), which it runs first if
   OUTPUT does not hold them.
-- tubular_finite: tools/magnetic_tubular_finite_example.py's finite motor
+- tubular_finite: tools/magnetic/tubular_finite_example.py's finite motor
   (one coil set, a rod of five magnets) in a 200 mm periodic slice, with
   and without steel: vibestran's one MOTION TRANSLATE deck through the
   tube air-gap element against FEMM's solve of each of 21 positions, for
@@ -68,7 +68,7 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
-import magnetic_motor_example as motor  # noqa: E402
+from magnetic import motor_example as motor  # noqa: E402
 
 MU0 = 4e-7 * math.pi
 LEVELS = {"coarse": 1.0, "fine": 0.5}
@@ -453,7 +453,7 @@ def quadmesh_surfaces(roles, size):
 
 
 def motor_geometry(scale, half, quads=False, near=None):
-    """tools/magnetic_motor_example.py's motor, with the PAIRGAP annulus
+    """tools/magnetic/motor_example.py's motor, with the PAIRGAP annulus
     between the magnets' outer radius and the bore. The element size is
     scale times min(1.4 mm, 0.32 mm + 0.12 |r - R_BORE|); with near, it is
     min(scale 1.4 mm, near 0.32 mm + 0.12 |r - R_BORE|) instead: the gap's
@@ -1034,7 +1034,7 @@ def tubular_motion_case(level, out, args):
     return results
 
 
-# The finite tubular motor of tools/magnetic_tubular_finite_example.py: one
+# The finite tubular motor of tools/magnetic/tubular_finite_example.py: one
 # set of three coils (A, -C, B; z -10 to 10 mm, 88 turns, r 7.75 to 12.5 mm)
 # on a rod of five alternating magnets (z -50 to 50 mm at offset 0) in the
 # 0.75 mm tube, in a 200 mm slice of space that repeats along the axis
@@ -1979,7 +1979,7 @@ def report(data, out):
     body = tubular_finite_report(data)
     if body:
         lines += ["## A finite tubular motor (MOTION TRANSLATE, a long period)", "",
-                  "tools/magnetic_tubular_finite_example.py's motor: one set of three coils on a rod "
+                  "tools/magnetic/tubular_finite_example.py's motor: one set of three coils on a rod "
                   "of five magnets, in a 200 mm slice of space that repeats along the axis (vibestran "
                   "MPERIOD PERIODIC SHIFT 0.2, FEMM periodic boundaries), with and without the steel "
                   "teeth and shell. vibestran: one deck at offset 0 whose MOTION TRANSLATE slides "

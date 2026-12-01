@@ -1,9 +1,9 @@
 // Analytical end-to-end checks of the SOL MAGSTAT command line. Decks come
-// from the standard-library Python generators in tools/, the vibestran
+// from the standard-library Python generators in tools/decks, the vibestran
 // executable solves them, and the HDF5 results are read through the C API.
 // No external reference solver or third-party Python package is used.
 //
-// Meson sets VIBESTRAN (the executable), VIBESTRAN_PYTHON and VIBESTRAN_TOOLS.
+// Meson sets VIBESTRAN (the executable), VIBESTRAN_PYTHON and VIBESTRAN_DECKS.
 #include "../common/hdf5_results.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -46,7 +46,7 @@ std::set<int> integers(const Table &t) {
 class MagneticCli : public ::testing::Test {
 protected:
   void SetUp() override {
-    for (const char *name : {"VIBESTRAN", "VIBESTRAN_PYTHON", "VIBESTRAN_TOOLS"})
+    for (const char *name : {"VIBESTRAN", "VIBESTRAN_PYTHON", "VIBESTRAN_DECKS"})
       if (!std::getenv(name))
         FAIL() << name << " is not set; run this test through meson test";
     const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
@@ -59,11 +59,11 @@ protected:
     if (!HasFailure())
       fs::remove_all(directory_);
   }
-  // Deck text from tools/<script> with the given generator arguments.
+  // Deck text from tools/decks/<script> with the given generator arguments.
   std::string generate(const std::string &script, const std::string &args) {
     const auto deck = directory_ / "generated.bdf";
     const auto command = quoted(std::getenv("VIBESTRAN_PYTHON")) + " " +
-                         quoted(fs::path(std::getenv("VIBESTRAN_TOOLS")) /
+                         quoted(fs::path(std::getenv("VIBESTRAN_DECKS")) /
                                 script) +
                          " " + args + " " + quoted(deck) + " > " +
                          quoted(directory_ / "generator.log") + " 2>&1";
@@ -115,7 +115,7 @@ void expect_rows(const Table &t, const std::vector<double> &expected,
 
 TEST_F(MagneticCli, UniformFieldEnergyFieldsAndProbes) {
   const auto file =
-      solve("uniform", generate("magnetic_examples.py", "uniform --n 3 --extent 2"));
+      solve("uniform", generate("magnetic_3d.py", "uniform --n 3 --extent 2"));
   const double energy = 64 * (.01 + .04 + .09) / (2 * mu0);
   EXPECT_NEAR(h5_attribute(file, "/MAGSTAT/subcases/1", "energy_J"), energy,
               1e-12 * energy);
@@ -145,7 +145,7 @@ TEST_F(MagneticCli, UniformFieldEnergyFieldsAndProbes) {
 
 TEST_F(MagneticCli, TransientReportsSettledBrakingAndDecimatesOnlyFields) {
   const std::string group = "/MAGTRANS/subcases/1";
-  const auto deck = generate("magnetic_planar_examples.py", "transient");
+  const auto deck = generate("magnetic_planar.py", "transient");
   const auto file = solve("transient", deck);
   ASSERT_EQ(exit_code, 0) << log;
   const auto time = h5_table(file, group + "/time_s");
@@ -178,7 +178,7 @@ TEST_F(MagneticCli, TransientReportsSettledBrakingAndDecimatesOnlyFields) {
 }
 
 TEST_F(MagneticCli, TransientRejectsStaticMotionControlsAndReportsUnsettledRuns) {
-  const auto deck = generate("magnetic_planar_examples.py", "transient");
+  const auto deck = generate("magnetic_planar.py", "transient");
   solve("invalid", replace_all(deck, "ROTATE,0.", "ROTATE,0.,1.,2"), false);
   EXPECT_NE(exit_code, 0);
   EXPECT_NE(log.find("blank STEP and COUNT"), std::string::npos);
@@ -242,7 +242,7 @@ TEST_F(MagneticCli, NativeAndWarpedSolidsReproduceUniformFields) {
   for (const auto &[element, vtk_type] :
        {std::pair{std::string("hex"), 12}, std::pair{std::string("wedge"), 13}}) {
     SCOPED_TRACE(element);
-    const auto text = generate("magnetic_examples.py",
+    const auto text = generate("magnetic_3d.py",
                                "uniform --n 3 --extent 2 --element " + element);
     auto file = solve("solid_" + element, text);
     EXPECT_NEAR(h5_attribute(file, "/MAGSTAT/subcases/1", "energy_J"), energy,
@@ -298,7 +298,7 @@ TEST_F(MagneticCli, PlanarElementsCarryDimensionDepthAndPotential) {
     SCOPED_TRACE(element);
     const auto file =
         solve("planar_" + element,
-              generate("magnetic_planar_examples.py",
+              generate("magnetic_planar.py",
                        "uniform --n 4 --depth .02 --element " + element));
     EXPECT_EQ(h5_attribute(file, "/MAGSTAT", "dimension"), 2);
     EXPECT_EQ(h5_attribute(file, "/MAGSTAT", "depth_m"), .02);
@@ -324,9 +324,9 @@ TEST_F(MagneticCli, NonlinearSteelMatchesTheIntegratedBHCurve) {
   // curve independently and check exported H and the extrapolation flag.
   for (const bool planar : {false, true}) {
     SCOPED_TRACE(planar ? "planar" : "solid");
-    auto text = planar ? generate("magnetic_planar_examples.py",
+    auto text = planar ? generate("magnetic_planar.py",
                                   "uniform --n 4 --element quad --depth .02")
-                       : generate("magnetic_examples.py",
+                       : generate("magnetic_3d.py",
                                   "uniform --n 3 --extent 2 --element hex");
     text = replace_all(text, "MATMAG,1,1",
                        "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
@@ -353,7 +353,7 @@ TEST_F(MagneticCli, BackendOptionSelectsTheMagneticSolver) {
   // A nonlinear uniform field needs several Newton steps. The PCG backend
   // solves each one through the generic factor adapter and must reach the
   // same energy as the default direct solver.
-  auto text = generate("magnetic_examples.py", "uniform --n 3 --extent 2");
+  auto text = generate("magnetic_3d.py", "uniform --n 3 --extent 2");
   text = replace_all(text, "MATMAG,1,1",
                      "MATMAG,1,,1\nTABLEBH,1\n,0,0,.1,100,.2,2000,ENDT");
   const auto direct = solve("direct", text);
@@ -372,7 +372,7 @@ TEST_F(MagneticCli, BackendOptionSelectsTheMagneticSolver) {
 
 TEST_F(MagneticCli, PlanarWindingCircuitLinkageAndAmpereTurns) {
   const auto file = solve(
-      "winding", generate("magnetic_planar_examples.py",
+      "winding", generate("magnetic_planar.py",
                           "winding --n 12 --element mixed --depth .02"));
   // Each leg alone is unbalanced; circuit 1 joins them.
   EXPECT_EQ(h5_table(file, "/MAGSTAT/sources/closed").values,
@@ -440,7 +440,7 @@ TEST_F(MagneticCli, WireMeshSchemesAndUnsupportedCards) {
   // Deck selection through the CLI: the source topology of each formulation
   // plus the linear energy/linkage identity.
   const auto loop =
-      generate("magnetic_examples.py", "loop --n 4 --extent 2");
+      generate("magnetic_3d.py", "loop --n 4 --extent 2");
   for (const auto &[scheme, vtk_type] :
        {std::pair{std::string("AUTO"), 12}, std::pair{std::string("HEX"), 12},
         std::pair{std::string("TET"), 10}}) {

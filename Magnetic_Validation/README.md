@@ -118,7 +118,7 @@ For the planar formulation, `run_xfemm.py` compares against FEMM's solver; see
 [Planar comparison with xfemm](#planar-comparison-with-xfemm-2026-10-31) below.
 
 For native 3D hex/wedge comparisons with GetDP or Elmer, use
-`tools/magnetic_examples.py uniform --element hex` (with an output path), then
+`tools/decks/magnetic_3d.py uniform --element hex` (with an output path), then
 `coil` and `loop`, and export scalar reference data using the existing comparison
 schema. Compare the same physical geometry with independent meshes. Include a
 separate distorted-cell refinement study, including warped CHEXA8/CPENTA6
@@ -147,8 +147,8 @@ interpolants differ little; the exterior is A = 0 on a box or circle.
 | tubular | the static tubular stack (MAGAXI against FEMM axi): axial force on the mover, phase linkages, back-EMF, energy and gap B at 21 mover offsets over a pole pitch, without and with current, and a field map at offset 0. |
 | tubular_pitch | one anti-periodic pitch of the endless tubular stack (MPERIOD SHIFT against FEMM anti-periodic boundaries): the same quantities, per pitch. |
 | tubular_motion | the pitch with vibestran's gap as the air-gap element and one MOTION TRANSLATE deck sliding the mover through the 21 offsets: the element's thrust and back-EMF per unit speed at each position against tubular_pitch's FEMM solves (run first if missing). |
-| tubular_finite | the finite tubular motor of `tools/magnetic_tubular_finite_example.py` (one coil set, a five-magnet rod, a 200 mm periodic slice), with and without steel: one MOTION TRANSLATE deck through the air-gap element against FEMM's solve of each of 21 positions. Force on the rod, phase linkages, no-load back-EMF (FEMM's from ±0.25 mm central differences). |
-| motor | the 12-slot, 14-pole motor of `tools/magnetic_motor_example.py`: rated torque and phase linkage over an electrical period (DRIVE), no-load linkage and gap B_r, cogging over a cogging period. The whole machine (PAIRGAP; FEMM periodic AGE) and its anti-periodic half (MPERIOD ANTI; FEMM anti-periodic boundaries and AGE). |
+| tubular_finite | the finite tubular motor of `tools/magnetic/tubular_finite_example.py` (one coil set, a five-magnet rod, a 200 mm periodic slice), with and without steel: one MOTION TRANSLATE deck through the air-gap element against FEMM's solve of each of 21 positions. Force on the rod, phase linkages, no-load back-EMF (FEMM's from ±0.25 mm central differences). |
+| motor | the 12-slot, 14-pole motor of `tools/magnetic/motor_example.py`: rated torque and phase linkage over an electrical period (DRIVE), no-load linkage and gap B_r, cogging over a cogging period. The whole machine (PAIRGAP; FEMM periodic AGE) and its anti-periodic half (MPERIOD ANTI; FEMM anti-periodic boundaries and AGE). |
 
 ```sh
 .venv/bin/python Magnetic_Validation/run_xfemm.py /tmp/xfemm-comparison \
@@ -382,7 +382,7 @@ differences, as in the sections above, the difference's own truncation,
 #### A finite tubular motor (2026-11-03)
 
 `--cases tubular_finite` compares the motor of
-`tools/magnetic_tubular_finite_example.py`, with and without steel. It is a
+`tools/magnetic/tubular_finite_example.py`, with and without steel. It is a
 finite motor: one set of three coils (A, −C, B) over a rod of five
 magnets. The motor sits in a 200 mm slice of space that repeats along the
 axis: vibestran `MPERIOD,1,PERIODIC,...,0.2` and FEMM periodic boundaries,
