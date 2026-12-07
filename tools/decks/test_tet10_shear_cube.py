@@ -2,7 +2,7 @@
 """The shear-cube generator's --check accepts the exact answer and rejects a wrong one,
 whichever way the cube is sheared, and rejects a table that is not the cube's.
 
-    test_generate_tet10_shear_cube.py [VIBESTRAN]
+    test_tet10_shear_cube.py [VIBESTRAN]
 
 With the solver's path, small cubes are also generated, solved and checked end to end.
 """
@@ -16,8 +16,8 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-import generate_tet10_shear_cube as cube
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from decks import tet10_shear_cube as cube  # noqa: E402
 
 SOLVER = None
 G = cube.E / (2 * (1 + cube.NU))
@@ -83,7 +83,7 @@ class Check(unittest.TestCase):
 
     def test_the_command_refuses_them_too(self):
         write_f06(self.f06, 2, lambda x, y, z: (0.0, 0.0, 0.0))
-        script = str(Path(__file__).parent / "generate_tet10_shear_cube.py")
+        script = str(Path(__file__).parent / "tet10_shear_cube.py")
         for tau in ("0", "nan", "inf"):
             run = subprocess.run([sys.executable, script, "--check", str(self.f06), "--cells", "2", f"--tau={tau}"],
                                  capture_output=True, text=True)

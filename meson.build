@@ -765,7 +765,7 @@ endif
 # The shear-cube generator's --check rejects wrong answers, and small cubes solve to
 # the exact one.
 test('tet10_shear_cube', python,
-  args    : [files('tools/test_generate_tet10_shear_cube.py'), vibestran_exe],
+  args    : [files('tools/decks/test_tet10_shear_cube.py'), vibestran_exe],
   timeout : 60,
   suite   : 'e2e',
 )

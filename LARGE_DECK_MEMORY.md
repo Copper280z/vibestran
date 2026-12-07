@@ -9,7 +9,7 @@ results to the bit and run 7 to 9% faster with `cpu-pcg`.
 
 ## 1. The target
 
-`tools/generate_tet10_shear_cube.py --cells 110` writes a 1 m cube of 7 986 000
+`tools/decks/tet10_shear_cube.py --cells 110` writes a 1 m cube of 7 986 000
 CTETRA10s in uniform shear: 10.8M grids, 32.4M equations, and a stiffness matrix of
 2.8e9 nonzeros (1.42e9 in its lower triangle, 17 GB as CSR). Its exact answer is
 u = (gamma y, 0, 0) at every mesh size, which `--check` compares an F06 with.

@@ -28,6 +28,7 @@ directory. Paths default to this checkout: the solver is `$VIBESTRAN`, else
 | `decks/amg_classes.py CLASS N OUT.bdf` | The AMG suite's model classes (`list` names them and their levels). |
 | `decks/pcg_cases.py DIR` | Small thermal and magnetic decks for PCG profiling. |
 | `decks/large_pcg_cases.py --motor M --output DIR` | The ≥200k-grid thermal and motor PCG cases. |
+| `decks/tet10_shear_cube.py OUT.bdf --cells N` | CTETRA10 (or `--linear` CTETRA4) cube in uniform shear for large solves; `--check` compares an F06 with the exact answer. |
 
 Other scripts import them: `from decks.magnetic_3d import deck`.
 

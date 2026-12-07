@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A 1 m steel cube of CTETRA10s in uniform shear, for benchmarking large solves.
 
-    generate_tet10_shear_cube.py OUT.bdf (--cells N | --elements E) [--tau PA]
+    tet10_shear_cube.py OUT.bdf (--cells N | --elements E) [--tau PA]
         [--output op2|f06|none] [--stress] [--linear]
-    generate_tet10_shear_cube.py --check OUT.f06 --cells N [--tau PA] [--linear]
+    tet10_shear_cube.py --check OUT.f06 --cells N [--tau PA] [--linear]
 
 The cube is split into N^3 cells, each cut into six tetrahedra along its main
 diagonal (Kuhn's split), so there are 6 N^3 elements and (2N + 1)^3 grids.
@@ -43,22 +43,21 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from common.bdf import num  # noqa: E402
+
 E = 2.1e11
 NU = 0.3
 
 # The six tetrahedra of a cell, as paths of lattice steps from its (0,0,0)
 # corner to its (1,1,1) corner; odd permutations swap two corners so every
-# tetrahedron has a positive volume (the same split as amg_model_suite.py).
+# tetrahedron has a positive volume (the same split as amg_classes.py).
 PATHS = [((1, 0, 0), (1, 1, 0)), ((0, 1, 0), (0, 1, 1)), ((0, 0, 1), (1, 0, 1)),
          ((1, 1, 0), (0, 1, 0)), ((0, 1, 1), (0, 0, 1)), ((1, 0, 1), (1, 0, 0))]
 # CTETRA midside order: edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4.
 EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
 # A face of corners (a, b, c) has midsides on edges ab, bc and ca, by index into EDGES.
 FACES = (((0, 1, 2), (0, 1, 2)), ((0, 1, 3), (0, 4, 3)), ((1, 2, 3), (1, 5, 4)), ((0, 2, 3), (2, 5, 3)))
-
-
-def num(v):
-    return f"{v:.12g}"
 
 
 def tetrahedra():
