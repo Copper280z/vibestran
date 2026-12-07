@@ -60,8 +60,8 @@ independent comparisons.
 - **CBAR**: pin flags PA/PB, offsets WA/WB with OFFT `GGG`/`BGG`, BAROR defaults.
 - **Scalar points**: SPOINT, or implied by a CELASi/CMASSi with a blank component; usable in
   springs, masses, SPC, MPC, SLOAD, TEMP and heat transfer.
-- **Loads**: FORCE, MOMENT, SLOAD, TEMP/TEMPD, TEMPP1 (CTRIA3; on CQUAD4 only TBAR, TPRIME is
-  reported as not applied), PLOAD, PLOAD1 (CBAR/CBEAM), PLOAD2, PLOAD4, GRAV, ACCEL1, RFORCE;
+- **Loads**: FORCE, MOMENT, SLOAD, TEMP/TEMPD, TEMPP1 (CQUAD4, CTRIA3), PLOAD, PLOAD1
+  (CBAR/CBEAM), PLOAD2, PLOAD4, GRAV, ACCEL1, RFORCE;
   QBDY1, QBDY2, QHBDY, QVECT and QVOL in heat transfer.  A load or temperature card that is
   read but not applied (RFORCE1, TEMPP2, ...) gets a fatal message in every subcase selecting it.
 - **Constraints**: SPC, SPC1, GRID PS, MPC/MPCADD, RBE2, RBE3, and Nastran's AUTOSPC at every

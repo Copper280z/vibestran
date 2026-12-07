@@ -73,6 +73,10 @@ public:
   [[nodiscard]] LocalKe mass_matrix() const override;
   [[nodiscard]] LocalFe thermal_load(std::span<const double> temperatures,
                                      double t_ref) const override;
+  /// Thermal load of grid temperatures (of the reference surface) plus a
+  /// uniform through-thickness gradient dT/dz (TEMPP1 TPRIME).
+  [[nodiscard]] LocalFe thermal_load(std::span<const double> temperatures, double t_ref,
+                                     double gradient) const;
   [[nodiscard]] std::vector<EqIndex>
   global_dof_indices(const DofMap &dof_map) const override;
   [[nodiscard]] std::span<const NodeId> node_ids() const noexcept override {
@@ -81,10 +85,11 @@ public:
 
   /// Response at the centre (index 0) and the corners G1..G4 (1..4).  Corner
   /// values are the bilinear extrapolation of the 2x2 Gauss-point values
-  /// (Nastran's BILIN).  `temperatures` are grid temperatures.
+  /// (Nastran's BILIN).  `temperatures` and `gradient` as for thermal_load().
   [[nodiscard]] std::array<ShellPointResponse, 5>
   recover(std::span<const double> global_displacements,
-          std::span<const double> temperatures, double t_ref) const;
+          std::span<const double> temperatures, double t_ref,
+          double gradient = 0.0) const;
 
   /// Output frame axes (Nastran element frame) in basic coordinates.
   [[nodiscard]] std::array<Vec3, 3> element_frame() const;

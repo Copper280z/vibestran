@@ -676,6 +676,11 @@ LocalKe ShellQuad4::mass_matrix() const {
 
 LocalFe ShellQuad4::thermal_load(std::span<const double> temperatures,
                                  double t_ref) const {
+  return thermal_load(temperatures, t_ref, 0.0);
+}
+
+LocalFe ShellQuad4::thermal_load(std::span<const double> temperatures, double t_ref,
+                                 double gradient) const {
   const Geometry g = build_geometry(data_, model_);
   Eigen::Matrix<double, 24, 1> f = Eigen::Matrix<double, 24, 1>::Zero();
   for (const double r : kGaussPts)
@@ -684,13 +689,15 @@ LocalFe ShellQuad4::thermal_load(std::span<const double> temperatures,
       for (int k = 0; k < 4; ++k)
         T += hfun(k, r, s) * temperatures[static_cast<size_t>(k)];
       const double dT = T - t_ref;
-      if (dT == 0.0)
+      if (dT == 0.0 && gradient == 0.0)
         continue;
       const PointB p = point_b(g, r, s);
       const ShellSection sec = point_section(g, p);
       const ThermalResultants tr = thermal_resultants(g, sec, p);
       f += p.dA * dT *
            (p.Be.transpose() * tr.N + p.Bk.transpose() * tr.M + p.Bg.transpose() * tr.Q);
+      f += p.dA * gradient *
+           (p.Be.transpose() * sec.gradient_N + p.Bk.transpose() * sec.gradient_M);
     }
   const Eigen::Matrix<double, 24, 24> W = offset_transform(g);
   return W.transpose() * f;
@@ -709,7 +716,8 @@ std::vector<EqIndex> ShellQuad4::global_dof_indices(const DofMap &dof_map) const
 
 std::array<ShellPointResponse, 5>
 ShellQuad4::recover(std::span<const double> global_displacements,
-                    std::span<const double> temperatures, double t_ref) const {
+                    std::span<const double> temperatures, double t_ref,
+                    double gradient) const {
   if (global_displacements.size() != NUM_DOFS)
     throw SolverError(std::format("CQUAD4 {}: expected 24 displacements, got {}",
                                   eid_.value, global_displacements.size()));
@@ -733,9 +741,9 @@ ShellQuad4::recover(std::span<const double> global_displacements,
     out.transverse_shear_strain = p.Bg * u;
     const ThermalResultants tr = thermal_resultants(g, sec, p);
     out.membrane_resultant = sec.A * out.membrane_strain + sec.B * out.curvature -
-                             tr.N * dT;
+                             tr.N * dT - sec.gradient_N * gradient;
     out.bending_moment = sec.B * out.membrane_strain + sec.D * out.curvature -
-                         tr.M * dT;
+                         tr.M * dT - sec.gradient_M * gradient;
     out.transverse_shear = sec.T * out.transverse_shear_strain - tr.Q * dT;
     out.thickness = p.thickness;
     return out;

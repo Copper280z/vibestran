@@ -341,14 +341,15 @@ LocalFe element_thermal_vector(const ElementBase &elem, const ElementData &elem_
   const double gradient = element_temperature_gradient(elem_data, temps);
   if (gradient != 0.0 && elem_data.type == ElementType::CTRIA3)
     return static_cast<const ShellTria3 &>(elem).thermal_load(grid, t_ref, gradient);
-  // A CQUAD4 gradient is reported by report_unapplied_loads().
+  if (gradient != 0.0 && elem_data.type == ElementType::CQUAD4)
+    return static_cast<const ShellQuad4 &>(elem).thermal_load(grid, t_ref, gradient);
   return elem.thermal_load(grid, t_ref);
 }
 
 /// Loads a subcase selects but that are not applied: cards of its load or
-/// temperature set that vibestran reads but cannot apply, and TEMPP1
-/// gradients on CQUAD4s.  Each is a fatal message: the results are written,
-/// but under a heading that says the subcase ran without them.
+/// temperature set that vibestran reads but cannot apply.  Each is a fatal
+/// message: the results are written, but under a heading that says the
+/// subcase ran without them.
 void report_unapplied_loads(const Model &model, const SubCase &sc, Notices &notices) {
   const int temp_set = sc.temp_load_set != 0 ? sc.temp_load_set : sc.load_set.value;
   std::set<std::pair<std::string, int>> missing;
@@ -372,17 +373,6 @@ void report_unapplied_loads(const Model &model, const SubCase &sc, Notices &noti
         "solved WITHOUT this load",
         card, sid));
 
-  const auto shells = build_shell_temperature_map(model, sc);
-  const auto quad_gradients = std::ranges::count_if(model.elements, [&](const ElementData &e) {
-    const auto it = shells.find(e.id);
-    return e.type == ElementType::CQUAD4 && it != shells.end() && it->second.tprime != 0.0;
-  });
-  if (quad_gradients > 0)
-    notices.add_fatal(std::format(
-        "TEMPP1 {}: the through-thickness gradient TPRIME is not yet applied to CQUAD4 "
-        "({} elements); their mean temperature TBAR is. The subcase was solved WITHOUT "
-        "those thermal moments",
-        temp_set, quad_gradients));
 }
 
 
@@ -1654,7 +1644,7 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
             element_temperatures(elem_data, quad.node_ids(), temps_rec, t_ref);
         const auto points = quad.recover(
             std::span<const double>(ue.data(), static_cast<size_t>(ue.size())),
-            temps, t_ref);
+            temps, t_ref, element_temperature_gradient(elem_data, temps_rec));
         PlateStressPoint centroid;
         fill_shell_point(centroid, points[0]);
         ps.sx = centroid.sx;

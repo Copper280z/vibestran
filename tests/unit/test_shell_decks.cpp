@@ -153,14 +153,19 @@ TEST(ShellThermal, Tempp1GradientBendsAFreeIsotropicPlateWithoutStress) {
   // degrees above TREF) is overridden by every element's TEMPP1, given by a
   // THRU range on the continuation.
   constexpr double alpha = 1.0e-5, tprime = 50.0, t = 0.1, E = 1.0e7, nu = 0.3;
-  const std::string extra = "PSHELL,1,1,0.1,1,,1\nMAT1,1,1.0E7,,0.3,0.1,1.0E-5,20.\n"
-                            "TEMPD,12,70.\nTEMPP1,12,1,20.,50.\n,2,THRU,32\n";
-  const SolverResults res = solve(free_plate(Mesh::Tria, 4, extra));
-  const double m_scale = E * t * t * t / (12.0 * (1.0 - nu)) * alpha * tprime;
-  expect_free_state(res.subcases.at(0), 4, Eigen::Vector3d::Zero(),
-                    Eigen::Vector3d(-alpha * tprime, -alpha * tprime, 0.0),
-                    m_scale / t, m_scale);
-  EXPECT_TRUE(res.summary.fatals.empty());
+  for (const Mesh mesh : {Mesh::Quad, Mesh::Tria}) {
+    SCOPED_TRACE(mesh == Mesh::Quad ? "CQUAD4" : "CTRIA3");
+    const std::string extra =
+        std::format("PSHELL,1,1,0.1,1,,1\nMAT1,1,1.0E7,,0.3,0.1,1.0E-5,20.\n"
+                    "TEMPD,12,70.\nTEMPP1,12,1,20.,50.\n,2,THRU,{}\n",
+                    mesh == Mesh::Quad ? 16 : 32);
+    const SolverResults res = solve(free_plate(mesh, 4, extra));
+    const double m_scale = E * t * t * t / (12.0 * (1.0 - nu)) * alpha * tprime;
+    expect_free_state(res.subcases.at(0), 4, Eigen::Vector3d::Zero(),
+                      Eigen::Vector3d(-alpha * tprime, -alpha * tprime, 0.0),
+                      m_scale / t, m_scale);
+    EXPECT_TRUE(res.summary.fatals.empty());
+  }
 }
 
 TEST(ShellThermal, Tempp1GradientWithMid4CouplingMatchesTheClosedForm) {
@@ -177,10 +182,15 @@ TEST(ShellThermal, Tempp1GradientWithMid4CouplingMatchesTheClosedForm) {
   EXPECT_NEAR(free(1), -2.200e-7, 1e-10);
   EXPECT_NEAR(free(3), -4.99959e-4, 1e-9);
   EXPECT_NEAR(free(4), -4.99887e-4, 1e-9);
-  const SolverResults res =
-      solve(free_plate(Mesh::Tria, 4, kMid4Section + "TEMPP1,12,1,20.,50.\n,2,THRU,32\n"));
-  expect_free_state(res.subcases.at(0), 4, free.head<3>(), free.tail<3>(),
-                    load.head<3>().norm() * tprime, load.tail<3>().norm() * tprime);
+  for (const Mesh mesh : {Mesh::Quad, Mesh::Tria}) {
+    SCOPED_TRACE(mesh == Mesh::Quad ? "CQUAD4" : "CTRIA3");
+    const SolverResults res = solve(free_plate(
+        mesh, 4,
+        kMid4Section +
+            std::format("TEMPP1,12,1,20.,50.\n,2,THRU,{}\n", mesh == Mesh::Quad ? 16 : 32)));
+    expect_free_state(res.subcases.at(0), 4, free.head<3>(), free.tail<3>(),
+                      load.head<3>().norm() * tprime, load.tail<3>().norm() * tprime);
+  }
 }
 
 TEST(ShellThermal, Tempp1MeanTemperatureReplacesTheGridTemperatures) {
@@ -194,19 +204,6 @@ TEST(ShellThermal, Tempp1MeanTemperatureReplacesTheGridTemperatures) {
   const double n_scale = 0.1 * 1.0e7 / 0.7 * 30.0 * alpha;
   expect_free_state(res.subcases.at(0), 4, Eigen::Vector3d(30.0 * alpha, 30.0 * alpha, 0.0),
                     Eigen::Vector3d::Zero(), n_scale, n_scale * 0.1);
-}
-
-TEST(ShellThermal, ACquad4Tempp1GradientIsNotSilentlyDropped) {
-  // The CQUAD4 does not yet take a through-thickness gradient: the subcase
-  // must say so in a fatal message rather than pass for a loaded one.
-  const std::string extra = "PSHELL,1,1,0.1,1,,1\nMAT1,1,1.0E7,,0.3,0.1,1.0E-5,20.\n"
-                            "TEMPP1,12,1,20.,50.\n,2,THRU,16\n";
-  const SolverResults res = solve(free_plate(Mesh::Quad, 4, extra));
-  ASSERT_EQ(res.summary.fatals.size(), 1u);
-  EXPECT_NE(res.summary.fatals[0].find("TPRIME"), std::string::npos) << res.summary.fatals[0];
-  // TBAR = TREF, so nothing else loads the plate.
-  for (const PlateStress &ps : res.subcases.at(0).plate_stresses)
-    EXPECT_NEAR(ps.strain.kx, 0.0, 1e-12);
 }
 
 TEST(ShellLoads, AnUnsupportedLoadCardInTheSelectedSetIsFatal) {
