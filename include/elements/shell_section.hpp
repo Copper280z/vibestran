@@ -17,6 +17,19 @@
 // PSHELL, B = T^2 G4 (MID4) as in Nastran; for PCOMP, B = -(physical
 // laminate coupling) so the same convention holds.
 //
+// A temperature that varies linearly through the thickness, T(z) = Tbar +
+// T' z (TEMPP1; z from the reference surface), adds [N_T'; M_T'] T' to the
+// thermal resultants.  PSHELL pairs each stiffness with its own material's
+// expansion, acting on the generalised thermal strain {dT, kappa_T = -T'}:
+//
+//     N_T dT + N_T' T' = T G1 a1 dT    - T^2 G4 a4 T'
+//     M_T dT + M_T' T' = T^2 G4 a4 dT  - I G2 a2 T'
+//
+// (a_i the expansion coefficients of MID_i; inferred from MSC Nastran 2025.2
+// on a free flat MID4 plate, whose uniform strain and curvature satisfy
+// [A B; B D] {eps0; kappa} = {N_T; M_T}).  PCOMP integrates the ply
+// stresses Q a (T(z) - TREF) through the laminate.
+//
 // The matrices are expressed in the section's material frame.  Elements
 // rotate them into their local frame with `rotated()`.
 
@@ -35,6 +48,9 @@ struct ShellSection {
   /// Thermal resultants per unit uniform temperature rise.
   Eigen::Vector3d thermal_N{Eigen::Vector3d::Zero()};
   Eigen::Vector3d thermal_M{Eigen::Vector3d::Zero()};
+  /// Thermal resultants per unit through-thickness gradient T' = dT/dz.
+  Eigen::Vector3d gradient_N{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d gradient_M{Eigen::Vector3d::Zero()};
   double ref_temp{0.0};
 
   /// Total thickness and the reference-surface offsets of its faces.
@@ -60,7 +76,8 @@ struct ShellSection {
 
   /// Section with every thickness-dependent quantity scaled for a local
   /// thickness ratio t_local / t_nominal (PSHELL grid thicknesses): A, T,
-  /// N_T and mass scale with r, B and M_T with r^2, D with r^3.
+  /// N_T and mass scale with r, B, M_T and N_T' with r^2, D and M_T' with
+  /// r^3.
   [[nodiscard]] ShellSection scaled_thickness(double r) const;
 
   /// Section of a curved shell whose volume element varies through the
@@ -69,7 +86,8 @@ struct ShellSection {
   /// (N = A e + B kappa, strain e - z kappa), A' = A - m B, B' = B - m D,
   /// N_T' = N_T - m M_T and M_T' = M_T - m D e_T (e_T the free thermal
   /// strain).  The m F term of D' (F = int Q z^3 dz) is second order and
-  /// dropped.
+  /// dropped.  The gradient resultants follow N_T'' = N_T' - m M_T', with M_T'
+  /// unchanged (its m term is int Q a z^3 dz, second order again).
   [[nodiscard]] ShellSection with_volume_factor(double m) const;
 };
 

@@ -349,6 +349,11 @@ void Model::validate() const {
                         throw SolverError(std::format(
                             "PLOAD4 references undefined face node {}", l.face_node34->value));
                 }
+            } else if constexpr (std::is_same_v<T, RforceLoad>) {
+                if (l.grid.value != 0 && !nodes.count(l.grid))
+                    throw SolverError(std::format(
+                        "RFORCE {} references undefined grid {}", l.sid.value,
+                        l.grid.value));
             } else if constexpr (std::is_same_v<T, Accel1Load>) {
                 auto missing_node = std::find_if(l.nodes.begin(), l.nodes.end(),
                     [&](NodeId nid) { return !nodes.count(nid); });
@@ -397,12 +402,31 @@ void Model::validate() const {
         }, load);
     }
 
+    // TEMPP1 describes the temperature of a plate element.
+    std::unordered_map<ElementId, ElementType> element_types;
+    if (!shell_temperatures.empty())
+        for (const ElementData& elem : elements)
+            element_types.emplace(elem.id, elem.type);
+    for (const ShellElementTemperature& st : shell_temperatures) {
+        const auto element = element_types.find(st.element);
+        if (element == element_types.end())
+            throw SolverError(std::format(
+                "TEMPP1 {} references undefined element {}", st.sid.value,
+                st.element.value));
+        if (element->second != ElementType::CQUAD4 && element->second != ElementType::CTRIA3)
+            throw SolverError(std::format(
+                "TEMPP1 {} references element {}, which is not a CQUAD4 or CTRIA3",
+                st.sid.value, st.element.value));
+    }
+
     // Validate LOAD combination entries reference existing load set SIDs
+    // (a set of cards that cannot be applied is reported per subcase).
     for (const auto& [combo_sid, combo] : load_combinations) {
         for (const auto& [entry_scale, entry_sid] : combo.entries) {
             bool found = std::any_of(loads.begin(), loads.end(), [&](const Load& l){
                 return std::visit([&](const auto& ll){ return ll.sid == entry_sid; }, l);
-            });
+            }) || std::any_of(unsupported_loads.begin(), unsupported_loads.end(),
+                              [&](const UnsupportedLoadCard& u) { return u.sid == entry_sid; });
             if (!found)
                 throw SolverError(std::format(
                     "LOAD {} references load set {} which has no load entries",

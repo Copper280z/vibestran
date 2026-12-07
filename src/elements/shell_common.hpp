@@ -175,13 +175,16 @@ inline V3 material_direction(const Model &model, const ElementData &data,
                              const char *element, const V3 &n, const V3 &g1,
                              const V3 &g2, const V3 &centre) {
   if (data.mcid.has_value()) {
-    const auto it = model.coord_systems.find(*data.mcid);
-    if (it == model.coord_systems.end())
-      throw SolverError(std::format("{} {}: MCID {} is not defined", element,
-                                    data.id.value, data.mcid->value));
-    const Mat3 R =
-        rotation_matrix(it->second, Vec3{centre.x(), centre.y(), centre.z()});
-    V3 ax(R(0, 0), R(1, 0), R(2, 0));
+    V3 ax = V3::UnitX(); // MCID 0 is the basic system
+    if (data.mcid->value != 0) {
+      const auto it = model.coord_systems.find(*data.mcid);
+      if (it == model.coord_systems.end())
+        throw SolverError(std::format("{} {}: MCID {} is not defined", element,
+                                      data.id.value, data.mcid->value));
+      const Mat3 R =
+          rotation_matrix(it->second, Vec3{centre.x(), centre.y(), centre.z()});
+      ax = V3(R(0, 0), R(1, 0), R(2, 0));
+    }
     ax -= ax.dot(n) * n;
     return unit(ax, element, data.id, "MCID x axis projected on the element");
   }

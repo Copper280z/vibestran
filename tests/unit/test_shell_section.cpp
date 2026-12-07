@@ -149,6 +149,9 @@ TEST(ShellSection, RotationPreservesStrainEnergyAndResultantWork) {
   EXPECT_NEAR(w_loc, w_mat, 1e-12 * std::abs(w_mat));
   EXPECT_NEAR(e.dot(loc.thermal_N) + k.dot(loc.thermal_M),
               em.dot(mat.thermal_N) + km.dot(mat.thermal_M), 1e-15);
+  EXPECT_NEAR(e.dot(loc.gradient_N) + k.dot(loc.gradient_M),
+              em.dot(mat.gradient_N) + km.dot(mat.gradient_M), 1e-15);
+  ASSERT_GT(mat.gradient_N.norm(), 0.0);
   const Eigen::Vector2d g(2e-3, -1e-3);
   const double c = std::cos(phi), s = std::sin(phi);
   const Eigen::Vector2d gm(c * g(0) + s * g(1), -s * g(0) + c * g(1));
@@ -197,6 +200,77 @@ TEST(ShellSection, UnsymmetricCrossPlyCouplingMatchesHandLamination) {
   EXPECT_NEAR((s.thermal_N - h * (Q0 * al0 + Q90 * al90)).norm(), 0.0, 1e-12);
 }
 
+TEST(ShellSection, PshellThermalResultantsPairEachStiffnessWithItsOwnExpansion) {
+  // On the generalised thermal strain {dT, -T'}: N = T G1 a1 dT - T^2 G4 a4 T',
+  // M = T^2 G4 a4 dT - I G2 a2 T' (MSC Nastran; see shell_section.hpp).  Three
+  // different expansion coefficients show which material each term takes.
+  Model m;
+  add_mat1(m, 1, 100.0, 0.25, 0.0, 1e-3);
+  add_mat1(m, 2, 300.0, 0.25, 0.0, 2e-3);
+  add_mat1(m, 4, 10.0, 0.0, 0.0, 3e-3);
+  PShell ps;
+  ps.pid = PropertyId{7};
+  ps.mid1 = MaterialId{1};
+  ps.mid2 = ps.mid3 = MaterialId{2};
+  ps.mid4 = MaterialId{4};
+  ps.t = 0.2;
+  ps.twelveI_t3 = 1.5;
+  m.properties[ps.pid] = ps;
+  const ShellSection s = build_shell_section(m, ps.pid, ElementId{1}, "CQUAD4");
+  const Eigen::Vector3d one(1.0, 1.0, 0.0);
+  const double q1 = 100.0 / 0.75, q2 = 300.0 / 0.75, q4 = 10.0; // E / (1 - nu)
+  EXPECT_NEAR((s.thermal_N - 0.2 * q1 * 1e-3 * one).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((s.thermal_M - 0.04 * q4 * 3e-3 * one).norm(), 0.0, 1e-15);
+  EXPECT_NEAR((s.gradient_N + 0.04 * q4 * 3e-3 * one).norm(), 0.0, 1e-15);
+  EXPECT_NEAR((s.gradient_M + 1.5 * 0.008 / 12.0 * q2 * 2e-3 * one).norm(), 0.0, 1e-15);
+
+  // Without MID4 the membrane and bending thermal terms are uncoupled, and
+  // without MID2 there is no thermal moment at all.
+  ps.mid4 = MaterialId{0};
+  m.properties[ps.pid] = ps;
+  const ShellSection uncoupled = build_shell_section(m, ps.pid, ElementId{1}, "CQUAD4");
+  EXPECT_TRUE(uncoupled.thermal_M.isZero(0.0));
+  EXPECT_TRUE(uncoupled.gradient_N.isZero(0.0));
+  EXPECT_NEAR((uncoupled.gradient_M - s.gradient_M).norm(), 0.0, 1e-15);
+  ps.mid2 = ps.mid3 = MaterialId{0};
+  m.properties[ps.pid] = ps;
+  const ShellSection membrane = build_shell_section(m, ps.pid, ElementId{1}, "CQUAD4");
+  EXPECT_TRUE(membrane.gradient_M.isZero(0.0));
+  EXPECT_NEAR((membrane.thermal_N - s.thermal_N).norm(), 0.0, 1e-15);
+}
+
+TEST(ShellSection, PcompLinearTemperatureFreesAHomogeneousLaminate) {
+  // Plies of one material and angle expand freely under T(z) = dT + T' z,
+  // wherever the reference surface is (Z0 puts it 0.05 above the bottom of a
+  // 0.3 laminate): [A B; B D]^-1 {N_T'; M_T'} = {0; -a} and
+  // [A B; B D]^-1 {N_T; M_T} = {a; 0}.  An unsymmetric stack is not free.
+  const double a1 = -1e-6, a2 = 3e-5;
+  Model m = with_mat8(8, 140e3, 10e3, 0.3, 5e3, 4e3, 3e3, a1, a2);
+  PComp pc;
+  pc.pid = PropertyId{1};
+  pc.z0 = -0.05;
+  pc.plies = {{MaterialId{8}, 0.1, 0.0, false}, {MaterialId{8}, 0.2, 0.0, false}};
+  m.properties[pc.pid] = pc;
+  const ShellSection s = build_shell_section(m, pc.pid, ElementId{1}, "CQUAD4");
+  Eigen::Matrix<double, 6, 6> C;
+  C << s.A, s.B, s.B, s.D;
+  Eigen::Matrix<double, 6, 1> grad, uniform, a_kappa, a_eps;
+  grad << s.gradient_N, s.gradient_M;
+  uniform << s.thermal_N, s.thermal_M;
+  a_kappa << 0.0, 0.0, 0.0, -a1, -a2, 0.0;
+  a_eps << a1, a2, 0.0, 0.0, 0.0, 0.0;
+  EXPECT_NEAR((C.ldlt().solve(grad) - a_kappa).norm(), 0.0, 1e-9 * a2);
+  EXPECT_NEAR((C.ldlt().solve(uniform) - a_eps).norm(), 0.0, 1e-9 * a2);
+  EXPECT_GT(s.gradient_N.norm(), 0.0); // the offset couples the gradient to N
+
+  pc.plies[1].theta = 90.0;
+  m.properties[pc.pid] = pc;
+  const ShellSection x = build_shell_section(m, pc.pid, ElementId{1}, "CQUAD4");
+  C << x.A, x.B, x.B, x.D;
+  grad << x.gradient_N, x.gradient_M;
+  EXPECT_GT((C.ldlt().solve(grad) - a_kappa).norm(), 1e-2 * a2);
+}
+
 TEST(ShellSection, ThicknessScalingFollowsTheThicknessPowers) {
   Model m;
   add_mat1(m, 1, 100.0, 0.3, 1.0, 1e-5);
@@ -214,6 +288,7 @@ TEST(ShellSection, ThicknessScalingFollowsTheThicknessPowers) {
   EXPECT_NEAR((scaled.D - thick.D).norm(), 0.0, 1e-12);
   EXPECT_NEAR((scaled.T - thick.T).norm(), 0.0, 1e-12);
   EXPECT_NEAR((scaled.thermal_N - thick.thermal_N).norm(), 0.0, 1e-15);
+  EXPECT_NEAR((scaled.gradient_M - thick.gradient_M).norm(), 0.0, 1e-15);
   EXPECT_NEAR(scaled.mass_per_area, thick.mass_per_area, 1e-15);
   EXPECT_NEAR(scaled.mass_second_moment, thick.mass_second_moment, 1e-15);
 }

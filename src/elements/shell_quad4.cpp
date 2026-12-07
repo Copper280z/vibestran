@@ -77,7 +77,10 @@ struct Geometry {
   V3 xr, xs, xd, n;      // characteristic vectors, n = V^D
   V3 mr, ms;             // dual basis of plane P
   V3 e1, e2;             // Nastran element frame (e3 = n)
-  V3 offset;             // ZOFFS n
+  // Grid -> reference surface (ZOFFS V), per corner; zero without ZOFFS.  The
+  // zeros are written out because an Eigen vector's default constructor leaves
+  // its entries unset, and {} only calls that constructor.
+  std::array<V3, 4> offset{V3::Zero(), V3::Zero(), V3::Zero(), V3::Zero()};
   double j0{0.0};
   // MITC4+/D membrane constants (KBZ Eq. 25).
   double cr{0.0}, cs{0.0}, aA{0.0}, aB{0.0}, aC{0.0}, aD{0.0}, aE{0.0};
@@ -125,25 +128,27 @@ Geometry build_geometry(const ElementData &data, const Model &model) {
   g.e1 = unit(d13 - d24, eid, "element x axis");
   g.e2 = g.n.cross(g.e1);
 
-  g.offset = data.zoffs * g.n;
-  for (int i = 0; i < 4; ++i)
-    g.x[static_cast<size_t>(i)] = X[static_cast<size_t>(i)] + g.offset;
-
-  g.xr = g.xs = g.xd = V3::Zero();
-  for (int i = 0; i < 4; ++i) {
-    const V3 &xi = g.x[static_cast<size_t>(i)];
-    g.xr += 0.25 * kXi[i] * xi;
-    g.xs += 0.25 * kEta[i] * xi;
-    g.xd += 0.25 * kXi[i] * kEta[i] * xi;
-  }
-  std::tie(g.mr, g.ms) = dual_basis(g.xr, g.xs, g.n);
-  g.j0 = g.jac(0.0, 0.0);
-  for (int i = 0; i < 4; ++i)
-    if (g.jac(kXi[i], kEta[i]) <= 0.0)
-      throw SolverError(std::format(
-          "CQUAD4 {}: non-positive Jacobian at grid {} (concave or inverted "
-          "element)",
-          eid.value, data.nodes[static_cast<size_t>(i)].value));
+  // Characteristic vectors of the reference surface through g.x; first the
+  // grid surface, then (ZOFFS) the offset one.
+  const auto set_reference_surface = [&] {
+    g.xr = g.xs = g.xd = V3::Zero();
+    for (int i = 0; i < 4; ++i) {
+      const V3 &xi = g.x[static_cast<size_t>(i)];
+      g.xr += 0.25 * kXi[i] * xi;
+      g.xs += 0.25 * kEta[i] * xi;
+      g.xd += 0.25 * kXi[i] * kEta[i] * xi;
+    }
+    std::tie(g.mr, g.ms) = dual_basis(g.xr, g.xs, g.n);
+    g.j0 = g.jac(0.0, 0.0);
+    for (int i = 0; i < 4; ++i)
+      if (g.jac(kXi[i], kEta[i]) <= 0.0)
+        throw SolverError(std::format(
+            "CQUAD4 {}: non-positive Jacobian at grid {} (concave or inverted "
+            "element)",
+            eid.value, data.nodes[static_cast<size_t>(i)].value));
+  };
+  g.x = X;
+  set_reference_surface();
 
   // Directors: shared grid directors (shell_directors.hpp), seeded with the
   // unit normal of this element's surface at each corner.
@@ -152,6 +157,20 @@ Geometry build_geometry(const ElementData &data, const Model &model) {
     const V3 own = unit(g.gr_at(kEta[i]).cross(g.gs_at(kXi[i])), eid, "corner normal");
     g.V[static_cast<size_t>(i)] = shell_grid_director(model, data, i, own);
     cos_v[static_cast<size_t>(i)] = g.V[static_cast<size_t>(i)].dot(own);
+  }
+  // ZOFFS moves the reference surface along each grid's shared director, so
+  // the offset is single-valued at a grid (the same for every CQUAD4 and
+  // CTRIA3 there, see shell_tria3.hpp) and a rotation about the director,
+  // which only the drill terms resist, moves no reference point.  Offsets
+  // along each element's own normal let that rotation relieve the membrane
+  // of offset curved shells.  On flat meshes the two agree.
+  if (data.zoffs != 0.0) {
+    for (int i = 0; i < 4; ++i) {
+      const auto k = static_cast<size_t>(i);
+      g.offset[k] = data.zoffs * g.V[k];
+      g.x[k] = X[k] + g.offset[k];
+    }
+    set_reference_surface();
   }
   // Section and thickness.
   g.section = build_shell_section(model, data.pid, eid, "CQUAD4");
@@ -182,13 +201,16 @@ Geometry build_geometry(const ElementData &data, const Model &model) {
   // Material x direction: THETA from the G1-G2 side, or the MCID x axis,
   // projected onto the element plane.
   if (data.mcid.has_value()) {
-    const auto it = model.coord_systems.find(*data.mcid);
-    if (it == model.coord_systems.end())
-      throw SolverError(std::format("CQUAD4 {}: MCID {} is not defined",
-                                    eid.value, data.mcid->value));
-    const V3 centre = 0.25 * (X[0] + X[1] + X[2] + X[3]);
-    const Mat3 R = rotation_matrix(it->second, Vec3{centre.x(), centre.y(), centre.z()});
-    V3 ax(R(0, 0), R(1, 0), R(2, 0));
+    V3 ax = V3::UnitX(); // MCID 0 is the basic system
+    if (data.mcid->value != 0) {
+      const auto it = model.coord_systems.find(*data.mcid);
+      if (it == model.coord_systems.end())
+        throw SolverError(std::format("CQUAD4 {}: MCID {} is not defined",
+                                      eid.value, data.mcid->value));
+      const V3 centre = 0.25 * (X[0] + X[1] + X[2] + X[3]);
+      const Mat3 R = rotation_matrix(it->second, Vec3{centre.x(), centre.y(), centre.z()});
+      ax = V3(R(0, 0), R(1, 0), R(2, 0));
+    }
     ax -= ax.dot(g.n) * g.n;
     g.material_dir = unit(ax, eid, "MCID x axis projected on the element");
   } else {
@@ -544,11 +566,10 @@ ShellSection point_section(const Geometry &g, const PointB &p) {
 /// Rigid offset from the grids to the reference surface: u_ref = W u_grid.
 Eigen::Matrix<double, 24, 24> offset_transform(const Geometry &g) {
   Eigen::Matrix<double, 24, 24> W = Eigen::Matrix<double, 24, 24>::Identity();
-  if (g.offset.squaredNorm() == 0.0)
-    return W;
   // u + theta x d = u - skew(d) theta
   for (int k = 0; k < 4; ++k)
-    W.block<3, 3>(6 * k, 6 * k + 3) = -skew(g.offset);
+    if (g.offset[static_cast<size_t>(k)].squaredNorm() != 0.0)
+      W.block<3, 3>(6 * k, 6 * k + 3) = -skew(g.offset[static_cast<size_t>(k)]);
   return W;
 }
 

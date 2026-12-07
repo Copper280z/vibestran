@@ -98,6 +98,15 @@ canonicalize_case_control_command(const std::string &line) {
   return joined;
 }
 
+/// Nastran load and temperature cards (static loads, selected by LOAD or
+/// TEMP(LOAD) through their SID in field 2) that vibestran does not apply.
+/// DEFORM is not among them: its sets are selected by the DEFORM command, so
+/// a matching SID does not mean the subcase selected it.
+const std::set<std::string, std::less<>> kUnsupportedLoadCards{
+    "FORCE1", "FORCE2", "GMLOAD", "LOADCYN", "MOMENT1", "MOMENT2",
+    "PLOADB3", "PLOADE1", "PLOADX1", "PRESAX", "RFORCE1", "SPCD",
+    "TEMPAX", "TEMPB3", "TEMPF", "TEMPP2", "TEMPP3", "TEMPRB"};
+
 void log_unsupported_cards(const std::set<std::string> &case_control_keywords,
                            const std::set<std::string> &bulk_keywords) {
   if (case_control_keywords.empty() && bulk_keywords.empty())
@@ -1026,8 +1035,12 @@ Model BdfParser::parse_stream(std::istream &in) {
         process_temp(ctx, card.fields);
       else if (kw == "TEMPD")
         process_tempd(ctx, card.fields);
+      else if (kw == "TEMPP1")
+        process_tempp1(ctx, card.fields);
       else if (kw == "GRAV")
         process_grav(ctx, card.fields);
+      else if (kw == "RFORCE")
+        process_rforce(ctx, card.fields);
       else if (kw == "ACCEL")
         process_accel(ctx, card.fields);
       else if (kw == "ACCEL1")
@@ -1083,8 +1096,14 @@ Model BdfParser::parse_stream(std::istream &in) {
       else
         handled = false;
 
-      if (!handled && !kw.empty())
+      if (!handled && !kw.empty()) {
         ctx.unsupported_bulk_keywords.insert(kw);
+        // A load or temperature card that cannot be applied: a subcase that
+        // selects its set is told it runs without it (linear_static.cpp).
+        if (kUnsupportedLoadCards.contains(kw) && card.fields.size() > 1)
+          if (const auto sid = parse_integer(card.fields[1]))
+            ctx.model.unsupported_loads.push_back({kw, LoadSetId(*sid)});
+      }
     } catch (const ParseError &) {
       throw;
     } catch (const std::exception &e) {
@@ -2971,6 +2990,28 @@ void BdfParser::process_tempd(ParseContext &ctx,
   ctx.model.tempd[sid] = T;
 }
 
+void BdfParser::process_tempp1(ParseContext &ctx,
+                               const std::vector<std::string> &f) {
+  // TEMPP1, SID, EID1, TBAR, TPRIME, T1, T2
+  //         EID2, EID3, ... (or EIDi THRU EIDj)
+  const LoadSetId sid(parse_int(f[1], ctx.line_num));
+  const double tbar = optional_double_field(f, 3, ctx.line_num);
+  const double tprime = optional_double_field(f, 4, ctx.line_num);
+  const bool fibre_temps = (f.size() > 5 && !f[5].empty()) || (f.size() > 6 && !f[6].empty());
+  if (fibre_temps)
+    log_warn(std::format(
+        "TEMPP1 {} (line {}): the stress-recovery temperatures T1/T2 are not used; "
+        "fibre stresses are recovered as linear through the thickness",
+        sid.value, ctx.line_num));
+  std::vector<int> eids{parse_int(f[2], ctx.line_num)};
+  if (f.size() > 9) {
+    const std::vector<int> more = expand_id_list(f, 9, ctx.line_num);
+    eids.insert(eids.end(), more.begin(), more.end());
+  }
+  for (const int eid : eids)
+    ctx.model.shell_temperatures.push_back({sid, ElementId(eid), tbar, tprime});
+}
+
 void BdfParser::process_grav(ParseContext &ctx,
                              const std::vector<std::string> &f) {
   GravLoad l;
@@ -2986,6 +3027,27 @@ void BdfParser::process_grav(ParseContext &ctx,
     throw ParseError(std::format("Line {}: GRAV MB = '{}': superelements are not supported",
                                  ctx.line_num, f[7]));
   reject_nonblank_fields(f, 8, ctx.line_num, "GRAV", "has data beyond the MB field");
+  ctx.model.loads.emplace_back(l);
+}
+
+void BdfParser::process_rforce(ParseContext &ctx,
+                               const std::vector<std::string> &f) {
+  // RFORCE, SID, G, CID, A, R1, R2, R3, METHOD, RACC, MB, IDRF
+  RforceLoad l;
+  l.sid = LoadSetId(parse_int(f[1], ctx.line_num));
+  l.grid = NodeId(optional_int_field(f, 2, ctx.line_num));
+  l.cid = CoordId(optional_int_field(f, 3, ctx.line_num));
+  l.a = optional_double_field(f, 4, ctx.line_num);
+  l.r = Vec3(optional_double_field(f, 5, ctx.line_num),
+             optional_double_field(f, 6, ctx.line_num),
+             optional_double_field(f, 7, ctx.line_num));
+  // METHOD (field 8) chooses how Nastran forms the load from a coupled mass
+  // matrix; here it is always M a with the element mass matrices, which is
+  // exact for the linear acceleration field (Nastran's METHOD = 2).
+  l.racc = optional_double_field(f, 9, ctx.line_num);
+  if (optional_int_field(f, 10, ctx.line_num) != 0)
+    throw ParseError(std::format("Line {}: RFORCE MB = '{}': superelements are not supported",
+                                 ctx.line_num, f[10]));
   ctx.model.loads.emplace_back(l);
 }
 

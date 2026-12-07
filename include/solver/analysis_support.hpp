@@ -73,6 +73,12 @@ to_grid_frame(const Model &model, NodeId nid, const std::array<double, 6> &v);
 [[nodiscard]] std::unordered_map<NodeId, double>
 build_nodal_temperature_map(const Model &model, const SubCase &sc);
 
+/// The subcase's shell element temperature fields (TEMPP1 of the same set),
+/// by element.  An element listed here takes its temperature from this field,
+/// not from the grid temperatures.
+[[nodiscard]] std::unordered_map<ElementId, ShellElementTemperature>
+build_shell_temperature_map(const Model &model, const SubCase &sc);
+
 /// The MPC system: enforced SPCs, RBE2/RBE3 and the subcase's MPC set. With
 /// use_spc_values (statics), SPC values and RBE3 thermal expansion become
 /// affine offsets; without it (modal), every equation is homogeneous.

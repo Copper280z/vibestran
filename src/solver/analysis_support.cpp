@@ -693,6 +693,18 @@ build_nodal_temperature_map(const Model &model, const SubCase &sc) {
   return nodal_temps;
 }
 
+std::unordered_map<ElementId, ShellElementTemperature>
+build_shell_temperature_map(const Model &model, const SubCase &sc) {
+  std::unordered_map<ElementId, ShellElementTemperature> temps;
+  if (model.shell_temperatures.empty())
+    return temps;
+  const int temp_set = sc.temp_load_set != 0 ? sc.temp_load_set : sc.load_set.value;
+  for (const ShellElementTemperature &st : model.shell_temperatures)
+    if (st.sid == LoadSetId(temp_set))
+      temps.insert_or_assign(st.element, st);
+  return temps;
+}
+
 // cppcheck-suppress unusedFunction -- referenced from linear_static.cpp and modal.cpp
 void build_analysis_mpc_system(const Model &model, const SubCase &sc,
                                const std::span<const Spc> spcs, DofMap &dof_map,

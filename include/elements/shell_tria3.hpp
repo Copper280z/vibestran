@@ -26,6 +26,15 @@
 // breaks rigid-body motion on curved meshes.  Each corner's drill rotation
 // is instead tied to the in-plane rotation of the translations by a small
 // penalty (Hughes & Brezzi 1989), much like Nastran's K6ROT spring.
+//
+// ZOFFS: the reference surface is ZOFFS along each grid's shared director,
+// not along the flat element's normal, in both CTRIA3 and CQUAD4, so the
+// offset is single-valued at a grid (on flat meshes the two agree).  That
+// keeps the weakly held rotation about a tilted director out of the
+// reference-surface translations; along the element normal it relieved the
+// membrane of offset curved shells, increasingly so under refinement.  At a
+// fold each element keeps its own normal as director (shell_directors.hpp)
+// and at a SNORM grid the offset follows the SNORM direction.
 
 // Output frame: Nastran's CTRIA3 element frame (x along G1-G2, z normal).
 
@@ -53,16 +62,22 @@ public:
   [[nodiscard]] LocalKe mass_matrix() const override;
   [[nodiscard]] LocalFe thermal_load(std::span<const double> temperatures,
                                      double t_ref) const override;
+  /// Thermal load of grid temperatures (of the reference surface) plus a
+  /// uniform through-thickness gradient dT/dz (TEMPP1 TPRIME).
+  [[nodiscard]] LocalFe thermal_load(std::span<const double> temperatures, double t_ref,
+                                     double gradient) const;
   [[nodiscard]] std::vector<EqIndex>
   global_dof_indices(const DofMap &dof_map) const override;
   [[nodiscard]] std::span<const NodeId> node_ids() const noexcept override {
     return {nodes_.data(), NUM_NODES};
   }
 
-  /// Response at the centroid (index 0) and the corners G1..G3 (1..3).
+  /// Response at the centroid (index 0) and the corners G1..G3 (1..3), for
+  /// the temperature field of thermal_load().
   [[nodiscard]] std::array<ShellPointResponse, 4>
   recover(std::span<const double> global_displacements,
-          std::span<const double> temperatures, double t_ref) const;
+          std::span<const double> temperatures, double t_ref,
+          double gradient = 0.0) const;
 
   /// Drill stabilisation as a fraction of the in-plane shear stiffness.
   static constexpr double kDrillStabilisation = 1.0e-6;

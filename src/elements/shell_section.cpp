@@ -104,6 +104,8 @@ ShellSection ShellSection::rotated(double phi) const {
   out.D = Te.transpose() * D * Te;
   out.thermal_N = Te.transpose() * thermal_N;
   out.thermal_M = Te.transpose() * thermal_M;
+  out.gradient_N = Te.transpose() * gradient_N;
+  out.gradient_M = Te.transpose() * gradient_M;
   const Eigen::Matrix2d R = shear_rotation(phi);
   out.T = R.transpose() * T * R;
   return out;
@@ -120,6 +122,7 @@ ShellSection ShellSection::with_volume_factor(double m) const {
   out.B = B - m * D;
   out.thermal_N = thermal_N - m * thermal_M;
   out.thermal_M = thermal_M - m * (D * free_strain);
+  out.gradient_N = gradient_N - m * gradient_M;
   return out;
 }
 
@@ -131,6 +134,8 @@ ShellSection ShellSection::scaled_thickness(double r) const {
   out.T *= r;
   out.thermal_N *= r;
   out.thermal_M *= r * r;
+  out.gradient_N *= r * r;
+  out.gradient_M *= r * r * r;
   out.thickness *= r;
   out.z_bottom *= r;
   out.z_top *= r;
@@ -159,6 +164,7 @@ ShellSection pshell_section(const Model &model, const PShell &ps, ElementId eid,
   s.z1 = std::isnan(ps.z1) ? -0.5 * t : ps.z1;
   s.z2 = std::isnan(ps.z2) ? 0.5 * t : ps.z2;
   s.A = t * m1.Q;
+  s.thermal_N = s.A * m1.alpha;
   // A blank MID2 leaves no bending, coupling or transverse shear stiffness, whatever
   // MID3 and MID4 say, as in Nastran. AUTOSPC holds the directions that leaves singular.
   // With a MID2, a blank MID3 falls back to the bending material.
@@ -168,10 +174,16 @@ ShellSection pshell_section(const Model &model, const PShell &ps, ElementId eid,
     const PlaneStressMaterial m3 = plane_stress_material(model, mid3, eid, owner);
     s.D = (ps.twelveI_t3 * t * t * t / 12.0) * m2.Q;
     s.T = (ps.tst * t) * m3.shear;
-    if (ps.mid4.value != 0)
-      s.B = t * t * plane_stress_material(model, ps.mid4, eid, owner).Q;
+    // Each stiffness acts with its own material's expansion on {dT, -T'}
+    // (see the header).  MID1's TREF is the section's reference temperature.
+    s.gradient_M = -(s.D * m2.alpha);
+    if (ps.mid4.value != 0) {
+      const PlaneStressMaterial m4 = plane_stress_material(model, ps.mid4, eid, owner);
+      s.B = t * t * m4.Q;
+      s.thermal_M = s.B * m4.alpha;
+      s.gradient_N = -(s.B * m4.alpha);
+    }
   }
-  s.thermal_N = s.A * m1.alpha;
   s.ref_temp = m1.ref_temp;
   s.mass_per_area = m1.rho * t + ps.nsm;
   s.mass_second_moment = m1.rho * t * t * t / 12.0;
@@ -197,7 +209,9 @@ ShellSection pcomp_section(const Model &model, const PComp &pc, ElementId eid,
   Eigen::Matrix3d A = Eigen::Matrix3d::Zero(), Bp = Eigen::Matrix3d::Zero(),
                   D = Eigen::Matrix3d::Zero();
   Eigen::Matrix2d T = Eigen::Matrix2d::Zero();
-  Eigen::Vector3d NT = Eigen::Vector3d::Zero(), MTp = Eigen::Vector3d::Zero();
+  // Per-degree thermal stress integrals int Q a z^k dz, k = 0..2.
+  Eigen::Vector3d NT = Eigen::Vector3d::Zero(), MTp = Eigen::Vector3d::Zero(),
+                  MT2 = Eigen::Vector3d::Zero();
   double z = s.z_bottom;
   for (const PCompPly &ply : pc.plies) {
     const PlaneStressMaterial m = plane_stress_material(model, ply.mid, eid, owner);
@@ -217,6 +231,7 @@ ShellSection pcomp_section(const Model &model, const PComp &pc, ElementId eid,
     T += Gbar * h1;
     NT += Qbar * abar * h1;
     MTp += Qbar * abar * h2;
+    MT2 += Qbar * abar * h3;
     s.mass_per_area += m.rho * h1;
     s.mass_first_moment += m.rho * h2;
     s.mass_second_moment += m.rho * h3;
@@ -227,9 +242,12 @@ ShellSection pcomp_section(const Model &model, const PComp &pc, ElementId eid,
   T *= 5.0 / 6.0;
 
   switch (pc.lam) {
+  // A ply at height z is at T(z) - TREF = dT + T' z, so per unit gradient
+  // N_T' = int Q a z dz and M_T' = -int Q a z^2 dz.
   case LaminateOption::Mem:
     s.A = A;
     s.thermal_N = NT;
+    s.gradient_N = MTp;
     break;
   case LaminateOption::Bend:
     // Bending only, about the laminate's own centroid.
@@ -238,15 +256,17 @@ ShellSection pcomp_section(const Model &model, const PComp &pc, ElementId eid,
       s.D = D - 2.0 * zc * Bp + zc * zc * A;
       s.T = T;
       s.thermal_M = -(MTp - zc * NT);
+      s.gradient_M = -(MT2 - zc * MTp);
     }
     break;
   case LaminateOption::Smear:
     // Stacking sequence ignored: smeared membrane stiffness with uniform
-    // bending, D = t^2/12 A, no coupling.
+    // bending, D = t^2/12 A, no coupling; the gradient bends it likewise.
     s.A = A;
     s.D = (s.thickness * s.thickness / 12.0) * A;
     s.T = T;
     s.thermal_N = NT;
+    s.gradient_M = -(s.thickness * s.thickness / 12.0) * NT;
     break;
   default:
     s.A = A;
@@ -255,6 +275,8 @@ ShellSection pcomp_section(const Model &model, const PComp &pc, ElementId eid,
     s.T = T;
     s.thermal_N = NT;
     s.thermal_M = -MTp;
+    s.gradient_N = MTp;
+    s.gradient_M = -MT2;
     break;
   }
   return s;

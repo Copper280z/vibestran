@@ -649,6 +649,7 @@ unit_test_sources = files(
   'tests/unit/test_shell_section.cpp',
   'tests/unit/test_shell_quad4.cpp',
   'tests/unit/test_shell_tria3.cpp',
+  'tests/unit/test_shell_decks.cpp',
   'tests/unit/test_solid_hexa8.cpp',
   'tests/unit/test_solid_hexa20.cpp',
   'tests/unit/test_iterative_refinement.cpp',

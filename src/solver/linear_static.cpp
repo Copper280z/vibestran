@@ -285,6 +285,164 @@ solid_stress_strain_from_B(const Eigen::Matrix<double, 6, 6> &D,
   return out;
 }
 
+
+/// A subcase's temperatures: grid temperatures (TEMP, with TEMPD as the
+/// default for unlisted grids) and shell element fields (TEMPP1), which take
+/// precedence for their elements.
+struct SubcaseTemperatures {
+  std::unordered_map<NodeId, double> nodal;
+  std::unordered_map<ElementId, ShellElementTemperature> shells;
+  [[nodiscard]] bool empty() const { return nodal.empty() && shells.empty(); }
+};
+
+SubcaseTemperatures subcase_thermal_temperatures(const Model &model, const SubCase &sc) {
+  return {build_nodal_temperature_map(model, sc), build_shell_temperature_map(model, sc)};
+}
+
+/// Reference temperature of an element's thermal strain.
+double element_reference_temperature(const ElementData &elem_data, const Model &model) {
+  if (elem_data.type == ElementType::CQUAD4 || elem_data.type == ElementType::CTRIA3)
+    return shell_reference_temperature(model, elem_data);
+  if (elem_data.type == ElementType::CELAS2 || elem_data.type == ElementType::CMASS2 ||
+      elem_data.type == ElementType::CONM2)
+    return 0.0;
+  const MaterialId mid = property_material_id(model.property(elem_data.pid));
+  return mid.value != 0 ? model.material(mid).ref_temp : 0.0;
+}
+
+/// Grid temperatures of an element: its TEMPP1 mean temperature at every
+/// grid when it has one, else the grid temperatures (the reference
+/// temperature where a grid has none).
+std::vector<double> element_temperatures(const ElementData &elem_data,
+                                         std::span<const NodeId> node_ids,
+                                         const SubcaseTemperatures &temps, double t_ref) {
+  if (const auto it = temps.shells.find(elem_data.id); it != temps.shells.end())
+    return std::vector<double>(node_ids.size(), it->second.tbar);
+  std::vector<double> out(node_ids.size(), t_ref);
+  for (size_t i = 0; i < node_ids.size(); ++i)
+    if (const auto it = temps.nodal.find(node_ids[i]); it != temps.nodal.end())
+      out[i] = it->second;
+  return out;
+}
+
+/// Through-thickness temperature gradient of a shell element (TEMPP1 TPRIME).
+double element_temperature_gradient(const ElementData &elem_data,
+                                    const SubcaseTemperatures &temps) {
+  const auto it = temps.shells.find(elem_data.id);
+  return it != temps.shells.end() ? it->second.tprime : 0.0;
+}
+
+/// Equivalent thermal load vector of one element (element DOF order, basic
+/// frame) for the subcase's temperatures.
+LocalFe element_thermal_vector(const ElementBase &elem, const ElementData &elem_data,
+                               const Model &model, const SubcaseTemperatures &temps) {
+  const double t_ref = element_reference_temperature(elem_data, model);
+  const std::vector<double> grid = element_temperatures(elem_data, elem.node_ids(), temps, t_ref);
+  const double gradient = element_temperature_gradient(elem_data, temps);
+  if (gradient != 0.0 && elem_data.type == ElementType::CTRIA3)
+    return static_cast<const ShellTria3 &>(elem).thermal_load(grid, t_ref, gradient);
+  // A CQUAD4 gradient is reported by report_unapplied_loads().
+  return elem.thermal_load(grid, t_ref);
+}
+
+/// Loads a subcase selects but that are not applied: cards of its load or
+/// temperature set that vibestran reads but cannot apply, and TEMPP1
+/// gradients on CQUAD4s.  Each is a fatal message: the results are written,
+/// but under a heading that says the subcase ran without them.
+void report_unapplied_loads(const Model &model, const SubCase &sc, Notices &notices) {
+  const int temp_set = sc.temp_load_set != 0 ? sc.temp_load_set : sc.load_set.value;
+  std::set<std::pair<std::string, int>> missing;
+  for (const UnsupportedLoadCard &card : model.unsupported_loads) {
+    bool selected = card.sid.value == temp_set;
+    if (sc.load_set.value != 0) {
+      if (const auto combo = model.load_combinations.find(sc.load_set);
+          combo != model.load_combinations.end())
+        selected = selected || std::ranges::any_of(combo->second.entries, [&](const auto &e) {
+                     return e.second == card.sid;
+                   });
+      else
+        selected = selected || card.sid == sc.load_set;
+    }
+    if (selected)
+      missing.emplace(card.card, card.sid.value);
+  }
+  for (const auto &[card, sid] : missing)
+    notices.add_fatal(std::format(
+        "{} {} is selected by this subcase but is not supported: the subcase was "
+        "solved WITHOUT this load",
+        card, sid));
+
+  const auto shells = build_shell_temperature_map(model, sc);
+  const auto quad_gradients = std::ranges::count_if(model.elements, [&](const ElementData &e) {
+    const auto it = shells.find(e.id);
+    return e.type == ElementType::CQUAD4 && it != shells.end() && it->second.tprime != 0.0;
+  });
+  if (quad_gradients > 0)
+    notices.add_fatal(std::format(
+        "TEMPP1 {}: the through-thickness gradient TPRIME is not yet applied to CQUAD4 "
+        "({} elements); their mean temperature TBAR is. The subcase was solved WITHOUT "
+        "those thermal moments",
+        temp_set, quad_gradients));
+}
+
+
+/// Nodal accelerations (basic) of a subcase's GRAV, ACCEL1 and RFORCE loads,
+/// whose inertia forces are M a; nullopt when it has none.
+std::optional<std::unordered_map<NodeId, Vec3>>
+inertial_nodal_accelerations(const Model &model, const SubCase &sc) {
+  std::unordered_map<NodeId, Vec3> nodal_accels;
+  bool has_inertial_load = false;
+  auto add_accel = [&](NodeId nid, const Vec3 &accel) {
+    nodal_accels[nid] = nodal_accels[nid] + accel;
+  };
+  for (const auto &[lp, load_scale] : model.loads_for_set(sc.load_set)) {
+    std::visit(
+        [&](const auto &load) {
+          using T = std::decay_t<decltype(load)>;
+          if constexpr (std::is_same_v<T, GravLoad>) {
+            has_inertial_load = true;
+            for (const auto &[nid, gp] : model.nodes) {
+              if (gp.scalar)
+                continue; // rigid-body acceleration does not move a scalar point
+              add_accel(nid, load_direction_in_basic(
+                                 model, load.cid, load.direction * (load_scale * load.scale),
+                                 gp.position));
+            }
+          } else if constexpr (std::is_same_v<T, RforceLoad>) {
+            has_inertial_load = true;
+            const Vec3 centre =
+                load.grid.value != 0 ? model.node(load.grid).position : Vec3{0.0, 0.0, 0.0};
+            const Vec3 axis = load_direction_in_basic(model, load.cid, load.r, centre);
+            const Eigen::Vector3d unit_rate =
+                2.0 * std::numbers::pi * Eigen::Vector3d(axis.x, axis.y, axis.z);
+            const Eigen::Vector3d w = load.a * unit_rate, alpha = load.racc * unit_rate;
+            for (const auto &[nid, gp] : model.nodes) {
+              if (gp.scalar)
+                continue;
+              const Eigen::Vector3d r(gp.position.x - centre.x, gp.position.y - centre.y,
+                                      gp.position.z - centre.z);
+              const Eigen::Vector3d a = -load_scale * (w.cross(w.cross(r)) + alpha.cross(r));
+              add_accel(nid, Vec3{a.x(), a.y(), a.z()});
+            }
+          } else if constexpr (std::is_same_v<T, Accel1Load>) {
+            has_inertial_load = true;
+            for (NodeId nid : load.nodes)
+              add_accel(nid, load_direction_in_basic(
+                                 model, load.cid, load.direction * (load_scale * load.scale),
+                                 model.node(nid).position));
+          } else if constexpr (std::is_same_v<T, AccelLoad>) {
+            throw SolverError(std::format(
+                "ACCEL load set {} is parsed but not implemented",
+                load.sid.value));
+          }
+        },
+        *lp);
+  }
+  if (!has_inertial_load)
+    return std::nullopt;
+  return nodal_accels;
+}
+
 } // namespace
 
 LinearStaticSolver::LinearStaticSolver(std::unique_ptr<SolverBackend> backend)
@@ -364,6 +522,7 @@ SubCaseResults LinearStaticSolver::solve_subcase(const Model &model,
                 Ms(t4c - t4b).count());
 
   apply_thermal_loads(model, sc, mpc_handler, F);
+  report_unapplied_loads(model, sc, notices);
   const auto t5b = Clock::now();
   spdlog::debug("[subcase {}] apply_thermal_loads: {:.3f} ms", sc.id,
                 Ms(t5b - t4c).count());
@@ -665,47 +824,10 @@ void LinearStaticSolver::apply_inertial_loads(const Model &model,
                                               const MpcHandler &mpc_handler,
                                               std::vector<double> &F) {
   const double wtmass = wtmass_scale(model);
-  std::unordered_map<NodeId, Vec3> nodal_accels;
-  bool has_inertial_load = false;
-
-  auto add_accel_to_node = [&](NodeId nid, const Vec3 &accel) {
-    nodal_accels[nid] = nodal_accels[nid] + accel;
-  };
-
-  for (const auto &[lp, load_scale] : model.loads_for_set(sc.load_set)) {
-    std::visit(
-        [&](const auto &load) {
-          using T = std::decay_t<decltype(load)>;
-          if constexpr (std::is_same_v<T, GravLoad>) {
-            has_inertial_load = true;
-            for (const auto &[nid, gp] : model.nodes) {
-              if (gp.scalar)
-                continue; // rigid-body acceleration does not move a scalar point
-              const Vec3 accel =
-                  load_direction_in_basic(model, load.cid,
-                                          load.direction * (load_scale * load.scale),
-                                          gp.position);
-              add_accel_to_node(nid, accel);
-            }
-          } else if constexpr (std::is_same_v<T, Accel1Load>) {
-            has_inertial_load = true;
-            for (NodeId nid : load.nodes) {
-              const Vec3 accel = load_direction_in_basic(
-                  model, load.cid, load.direction * (load_scale * load.scale),
-                  model.node(nid).position);
-              add_accel_to_node(nid, accel);
-            }
-          } else if constexpr (std::is_same_v<T, AccelLoad>) {
-            throw SolverError(std::format(
-                "ACCEL load set {} is parsed but not implemented",
-                load.sid.value));
-          }
-        },
-        *lp);
-  }
-
-  if (!has_inertial_load)
+  auto accels = inertial_nodal_accelerations(model, sc);
+  if (!accels)
     return;
+  std::unordered_map<NodeId, Vec3> &nodal_accels = *accels;
 
   const DofMap &dof_map = mpc_handler.full_dof_map();
   for (const auto &elem_data : model.elements) {
@@ -775,64 +897,16 @@ void LinearStaticSolver::apply_inertial_loads(const Model &model,
 void LinearStaticSolver::apply_thermal_loads(
     const Model &model, const SubCase &sc,
     const MpcHandler &mpc_handler, std::vector<double> &F) {
-  // Build nodal temperature map from TEMP cards and/or TEMPD defaults.
   // TEMPERATURE(LOAD) selects the temperature set; if not specified, fall back
   // to the structural load set for backward compatibility.
-  std::unordered_map<NodeId, double> nodal_temps;
-
-  int temp_set = sc.temp_load_set;
-  if (temp_set == 0) temp_set = sc.load_set.value; // backward compat
-
-  // TEMP/TEMPD are always looked up by direct SID match against the temperature
-  // set — they do not participate in LOAD card combination.
-  for (const auto &load : model.loads) {
-    if (const TempLoad *tl = std::get_if<TempLoad>(&load)) {
-      if (tl->sid == LoadSetId(temp_set))
-        nodal_temps[tl->node] = tl->temperature;
-    }
-  }
-
-  // TEMPD (default temperature for all nodes not covered by individual TEMP cards)
-  auto tempd_it = model.tempd.find(temp_set);
-  if (tempd_it != model.tempd.end()) {
-    double T_default = tempd_it->second;
-    for (const auto& [nid, _] : model.nodes) {
-      if (nodal_temps.find(nid) == nodal_temps.end())
-        nodal_temps[nid] = T_default;
-    }
-  }
-
-  if (nodal_temps.empty())
+  const SubcaseTemperatures temps = subcase_thermal_temperatures(model, sc);
+  if (temps.empty())
     return;
 
   const DofMap &dof_map = mpc_handler.full_dof_map();
   for (const auto &elem_data : model.elements) {
     auto elem = make_element(elem_data, model);
-    auto node_ids = elem->node_ids();
-    const int nn = static_cast<int>(node_ids.size());
-
-    // Reference temperature from the element's material (MAT1 TREF field)
-    MaterialId mid{0};
-    if (elem_data.type != ElementType::CELAS2 &&
-        elem_data.type != ElementType::CMASS2 &&
-        elem_data.type != ElementType::CONM2) {
-      const auto &prop = model.property(elem_data.pid);
-      mid = property_material_id(prop);
-    }
-    const bool is_shell = elem_data.type == ElementType::CQUAD4 ||
-                          elem_data.type == ElementType::CTRIA3;
-    double elem_t_ref =
-        is_shell ? shell_reference_temperature(model, elem_data)
-                 : ((mid.value != 0) ? model.material(mid).ref_temp : 0.0);
-
-    std::vector<double> temps(static_cast<size_t>(nn));
-    for (int i = 0; i < nn; ++i) {
-      auto it = nodal_temps.find(node_ids[i]);
-      temps[static_cast<size_t>(i)] =
-          (it != nodal_temps.end()) ? it->second : elem_t_ref;
-    }
-
-    LocalFe fe = elem->thermal_load(temps, elem_t_ref);
+    LocalFe fe = element_thermal_vector(*elem, elem_data, model, temps);
     auto gdofs = elem->global_dof_indices(dof_map);
     std::vector<double> fe_vec(fe.data(), fe.data() + fe.size());
 
@@ -977,48 +1051,17 @@ void subtract_spc_point_loads(const Model &model, const SubCase &sc,
   }
 }
 
-/// Subtract inertial (GRAV/ACCEL1) loads at SPC'd DOFs from `react`.
+/// Subtract inertial (GRAV/ACCEL1/RFORCE) loads at SPC'd DOFs from `react`.
 void subtract_spc_inertial_loads(const Model &model, const SubCase &sc,
                                  const std::unordered_map<NodeId,
                                      std::array<SpcDofState, 6>> &spc,
                                  std::unordered_map<NodeId,
                                      std::array<double, 6>> &react) {
   const double wtmass = wtmass_scale(model);
-  std::unordered_map<NodeId, Vec3> nodal_accels;
-  bool has_inertial_load = false;
-
-  auto add_accel = [&](NodeId nid, const Vec3 &accel) {
-    nodal_accels[nid] = nodal_accels[nid] + accel;
-  };
-
-  for (const auto &[lp, load_scale] : model.loads_for_set(sc.load_set)) {
-    std::visit(
-        [&](const auto &load) {
-          using T = std::decay_t<decltype(load)>;
-          if constexpr (std::is_same_v<T, GravLoad>) {
-            has_inertial_load = true;
-            for (const auto &[nid, gp] : model.nodes) {
-              if (gp.scalar)
-                continue; // rigid-body acceleration does not move a scalar point
-              const Vec3 accel = load_direction_in_basic(
-                  model, load.cid, load.direction * (load_scale * load.scale),
-                  gp.position);
-              add_accel(nid, accel);
-            }
-          } else if constexpr (std::is_same_v<T, Accel1Load>) {
-            has_inertial_load = true;
-            for (NodeId nid : load.nodes) {
-              const Vec3 accel = load_direction_in_basic(
-                  model, load.cid, load.direction * (load_scale * load.scale),
-                  model.node(nid).position);
-              add_accel(nid, accel);
-            }
-          }
-        },
-        *lp);
-  }
-  if (!has_inertial_load)
+  auto accels = inertial_nodal_accelerations(model, sc);
+  if (!accels)
     return;
+  std::unordered_map<NodeId, Vec3> &nodal_accels = *accels;
 
   for (const auto &elem_data : model.elements) {
     auto elem = make_element(elem_data, model);
@@ -1093,75 +1136,19 @@ void subtract_spc_inertial_loads(const Model &model, const SubCase &sc,
 }
 
 /// Subtract thermal element loads at SPC'd DOFs from `react`.
-/// Nodal temperatures of a subcase's thermal load set (TEMP, with TEMPD as
-/// the default for unlisted grids); empty when the subcase has none.
-std::unordered_map<NodeId, double>
-subcase_thermal_temperatures(const Model &model, const SubCase &sc) {
-  int temp_set = sc.temp_load_set;
-  if (temp_set == 0)
-    temp_set = sc.load_set.value;
-
-  std::unordered_map<NodeId, double> nodal_temps;
-  for (const auto &load : model.loads) {
-    if (const TempLoad *tl = std::get_if<TempLoad>(&load)) {
-      if (tl->sid == LoadSetId(temp_set))
-        nodal_temps[tl->node] = tl->temperature;
-    }
-  }
-  auto tempd_it = model.tempd.find(temp_set);
-  if (tempd_it != model.tempd.end()) {
-    const double T_default = tempd_it->second;
-    for (const auto &[nid, _] : model.nodes) {
-      if (!nodal_temps.contains(nid))
-        nodal_temps[nid] = T_default;
-    }
-  }
-  return nodal_temps;
-}
-
-/// Equivalent thermal load vector of one element (element DOF order, basic
-/// frame) for the given nodal temperatures.
-LocalFe element_thermal_vector(const ElementBase &elem,
-                               const ElementData &elem_data, const Model &model,
-                               const std::unordered_map<NodeId, double> &nodal_temps) {
-  auto node_ids = elem.node_ids();
-  const int nn = static_cast<int>(node_ids.size());
-
-  MaterialId mid{0};
-  if (elem_data.type != ElementType::CELAS2 &&
-      elem_data.type != ElementType::CMASS2 &&
-      elem_data.type != ElementType::CONM2) {
-    const auto &prop = model.property(elem_data.pid);
-    mid = property_material_id(prop);
-  }
-  const bool is_shell = elem_data.type == ElementType::CQUAD4 ||
-                        elem_data.type == ElementType::CTRIA3;
-  const double elem_t_ref =
-      is_shell ? shell_reference_temperature(model, elem_data)
-               : ((mid.value != 0) ? model.material(mid).ref_temp : 0.0);
-
-  std::vector<double> temps(static_cast<size_t>(nn));
-  for (int i = 0; i < nn; ++i) {
-    auto it = nodal_temps.find(node_ids[static_cast<size_t>(i)]);
-    temps[static_cast<size_t>(i)] =
-        (it != nodal_temps.end()) ? it->second : elem_t_ref;
-  }
-  return elem.thermal_load(temps, elem_t_ref);
-}
-
 void subtract_spc_thermal_loads(const Model &model, const SubCase &sc,
                                 const std::unordered_map<NodeId,
                                     std::array<SpcDofState, 6>> &spc,
                                 std::unordered_map<NodeId,
                                     std::array<double, 6>> &react) {
-  const auto nodal_temps = subcase_thermal_temperatures(model, sc);
-  if (nodal_temps.empty())
+  const SubcaseTemperatures temps = subcase_thermal_temperatures(model, sc);
+  if (temps.empty())
     return;
 
   for (const auto &elem_data : model.elements) {
     auto elem = make_element(elem_data, model);
     const LocalFe fe =
-        element_thermal_vector(*elem, elem_data, model, nodal_temps);
+        element_thermal_vector(*elem, elem_data, model, temps);
     const auto identity = local_dof_identity(elem_data, model);
     for (int li = 0; li < elem->num_dofs(); ++li) {
       const auto [nid, comp] = identity[static_cast<size_t>(li)];
@@ -1200,7 +1187,7 @@ LinearStaticSolver::GridForceOutput LinearStaticSolver::compute_grid_forces(
     all.emplace(nid, st);
   }
 
-  const auto nodal_temps = subcase_thermal_temperatures(model, sc);
+  const SubcaseTemperatures temps = subcase_thermal_temperatures(model, sc);
 
   // Element internal forces K_e u_e - f_e,thermal (basic), per element and
   // grid, and their sum per grid. The elements are computed in chunks, in the
@@ -1264,8 +1251,8 @@ LinearStaticSolver::GridForceOutput LinearStaticSolver::compute_grid_forces(
         }
       }
       Eigen::VectorXd fe = ke * ue;
-      if (!nodal_temps.empty())
-        fe -= element_thermal_vector(*elem, elem_data, model, nodal_temps);
+      if (!temps.empty())
+        fe -= element_thermal_vector(*elem, elem_data, model, temps);
 
       std::unordered_map<NodeId, std::array<double, 6>> per_grid;
       for (int li = 0; li < ndof; ++li) {
@@ -1513,8 +1500,8 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
   }
 
   // ── Build nodal temperature map for thermal stress correction ────────────
-  const std::unordered_map<NodeId, double> nodal_temps_rec =
-      build_nodal_temperature_map(model, sc);
+  const SubcaseTemperatures temps_rec = subcase_thermal_temperatures(model, sc);
+  const std::unordered_map<NodeId, double> &nodal_temps_rec = temps_rec.nodal;
 
   if (sc.has_any_stress_output() || sc.has_any_strain_output()) {
     std::set<std::string> unsupported_types;
@@ -1663,11 +1650,8 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
       if (elem_data.type == ElementType::CQUAD4) {
         const ShellQuad4 quad(elem_data, model);
         const double t_ref = shell_reference_temperature(model, elem_data);
-        std::array<double, 4> temps{};
-        for (size_t n = 0; n < 4; ++n) {
-          const auto it = nodal_temps_rec.find(elem_data.nodes[n]);
-          temps[n] = (it != nodal_temps_rec.end()) ? it->second : t_ref;
-        }
+        const std::vector<double> temps =
+            element_temperatures(elem_data, quad.node_ids(), temps_rec, t_ref);
         const auto points = quad.recover(
             std::span<const double>(ue.data(), static_cast<size_t>(ue.size())),
             temps, t_ref);
@@ -1695,14 +1679,11 @@ LinearStaticSolver::recover_results(const Model &model, const SubCase &sc,
       } else {
         const ShellTria3 tria(elem_data, model);
         const double t_ref = shell_reference_temperature(model, elem_data);
-        std::array<double, 3> temps{};
-        for (size_t n = 0; n < 3; ++n) {
-          const auto it = nodal_temps_rec.find(elem_data.nodes[n]);
-          temps[n] = (it != nodal_temps_rec.end()) ? it->second : t_ref;
-        }
+        const std::vector<double> temps =
+            element_temperatures(elem_data, tria.node_ids(), temps_rec, t_ref);
         const auto points = tria.recover(
             std::span<const double>(ue.data(), static_cast<size_t>(ue.size())),
-            temps, t_ref);
+            temps, t_ref, element_temperature_gradient(elem_data, temps_rec));
         PlateStressPoint centroid;
         fill_shell_point(centroid, points[0]);
         ps.sx = centroid.sx;

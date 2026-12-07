@@ -482,6 +482,25 @@ struct TempLoad {
   double temperature{0};
 };
 
+/// TEMPP1: the temperature field of one CQUAD4/CTRIA3, T(z) = tbar + tprime z
+/// with z normal to the reference surface.  For that element it replaces the
+/// grid temperatures (TEMP/TEMPD) of the same set.  The stress-recovery fibre
+/// temperatures T1/T2 are not kept: fibre stresses are recovered as linear
+/// through the thickness (the parser warns when they are given).
+struct ShellElementTemperature {
+  LoadSetId sid{0};
+  ElementId element{0};
+  double tbar{0.0};
+  double tprime{0.0};
+};
+
+/// A load or temperature card that vibestran reads but cannot apply, kept so a
+/// subcase selecting its set is told it runs without it.
+struct UnsupportedLoadCard {
+  std::string card;
+  LoadSetId sid{0};
+};
+
 /// Temperature field reference for elements (not needed at nodes — handled via
 /// TEMP)
 struct TempRefLoad {
@@ -546,6 +565,20 @@ struct GravLoad {
   Vec3 direction{0.0, 0.0, 0.0};
 };
 
+/// RFORCE card: steady rotation (and angular acceleration) of the whole model
+/// about an axis through grid G (0: the basic origin) along R in CID.  The
+/// angular velocity is w = 2 pi A R and the angular acceleration
+/// alpha = 2 pi RACC R (R need not be a unit vector); each mass carries the
+/// inertia force -m (w x (w x r) + alpha x r), r measured from G.
+struct RforceLoad {
+  LoadSetId sid{0};
+  NodeId grid{0};
+  CoordId cid{0};
+  double a{0.0};
+  Vec3 r{0.0, 0.0, 0.0};
+  double racc{0.0};
+};
+
 /// ACCEL1 card: uniform translational acceleration applied to selected grids.
 struct Accel1Load {
   LoadSetId sid{0};
@@ -605,7 +638,7 @@ struct QvectLoad {
 };
 
 using Load = std::variant<ForceLoad, MomentLoad, SloadLoad, TempLoad, PloadLoad,
-                          Pload1Load, Pload2Load, Pload4Load, GravLoad,
+                          Pload1Load, Pload2Load, Pload4Load, GravLoad, RforceLoad,
                           Accel1Load, AccelLoad,
                           QvolLoad, QhbdyLoad, Qbdy1Load, Qbdy2Load,
                           QvectLoad>;
@@ -846,6 +879,12 @@ public:
 
   // Default temperatures per set (TEMPD cards): set_id → temperature
   std::unordered_map<int, double> tempd;
+
+  // Shell element temperature fields (TEMPP1), one entry per element and set.
+  std::vector<ShellElementTemperature> shell_temperatures;
+
+  // Load and temperature cards with a set ID that cannot be applied.
+  std::vector<UnsupportedLoadCard> unsupported_loads;
 
   // Analysis
   AnalysisCase analysis;

@@ -101,7 +101,9 @@ private:
     static void process_moment  (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_temp    (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_tempd   (ParseContext& ctx, const std::vector<std::string>& fields);
+    static void process_tempp1  (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_grav    (ParseContext& ctx, const std::vector<std::string>& fields);
+    static void process_rforce  (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_accel   (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_accel1  (ParseContext& ctx, const std::vector<std::string>& fields);
     static void process_pload   (ParseContext& ctx, const std::vector<std::string>& fields);

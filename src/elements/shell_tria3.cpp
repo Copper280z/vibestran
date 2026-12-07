@@ -53,9 +53,10 @@ struct Geometry {
   std::array<double, 3> t{};  // shell thicknesses (normal to the element)
   V3 W4;          // a4 V4 = (a1 V1 + a2 V2 + a3 V3) / 3
   V3 b1, b2;      // bubble rotation axes, orthogonal to W4
-  V3 n, e1;       // element normal and output x axis
+  V3 n, e1;       // element normal and output x axis (from the grids)
+  V3 n_ref;       // normal of the reference-surface triangle
   V3 gr, gs;      // constant covariant base vectors
-  V3 offset;
+  std::array<V3, 3> offset; // grid -> reference surface, per corner
   V3 material_dir;
   ShellSection section;
   bool scale_thickness{false};
@@ -69,11 +70,6 @@ Geometry build_geometry(const ElementData &data, const Model &model) {
         to_eigen(model.node(data.nodes[static_cast<size_t>(i)]).position);
   g.n = unit((X[1] - X[0]).cross(X[2] - X[0]), kName, data.id, "element normal");
   g.e1 = unit((X[1] - X[0]) - (X[1] - X[0]).dot(g.n) * g.n, kName, data.id, "G1-G2 side");
-  g.offset = data.zoffs * g.n;
-  for (int i = 0; i < 3; ++i)
-    g.x[static_cast<size_t>(i)] = X[static_cast<size_t>(i)] + g.offset;
-  g.gr = g.x[1] - g.x[0];
-  g.gs = g.x[2] - g.x[0];
 
   g.section = build_shell_section(model, data.pid, data.id, kName);
   const bool is_pshell = std::holds_alternative<PShell>(model.property(data.pid));
@@ -94,6 +90,24 @@ Geometry build_geometry(const ElementData &data, const Model &model) {
             : t;
     g.W4 += g.a[static_cast<size_t>(i)] * g.V[static_cast<size_t>(i)] / 3.0;
   }
+
+  // ZOFFS moves the reference surface along each grid's shared director, as
+  // in the CQUAD4, so the offset is single-valued at a grid.  Offsetting
+  // along the flat element's normal instead couples the rotation about a
+  // tilted director into the reference-surface translations: on a curved
+  // mesh that rotation is held only by the weak drill penalty, so it relieves
+  // membrane strain and the offset shell softens without bound under mesh
+  // refinement.  About the director the offset is inert, as the shell
+  // kinematics are.
+  for (int i = 0; i < 3; ++i) {
+    const auto k = static_cast<size_t>(i);
+    g.offset[k] = data.zoffs * g.V[k];
+    g.x[k] = X[k] + g.offset[k];
+  }
+  g.gr = g.x[1] - g.x[0];
+  g.gs = g.x[2] - g.x[0];
+  g.n_ref = data.zoffs == 0.0 ? g.n : unit(g.gr.cross(g.gs), kName, data.id,
+                                           "reference-surface normal");
   const V3 w4 = g.W4.normalized();
   g.b1 = (g.e1 - g.e1.dot(w4) * w4).normalized();
   g.b2 = w4.cross(g.b1);
@@ -291,15 +305,15 @@ KE full_stiffness(const Geometry &g) {
   // rotation theta . n is tied to the in-plane rotation omega of the
   // translation field (constant on the CST).  It vanishes for rigid
   // motions and constant-strain states.
-  const auto [gr_up, gs_up] = dual_basis(g.gr, g.gs, g.n);
+  const auto [gr_up, gs_up] = dual_basis(g.gr, g.gs, g.n_ref);
   Row omega = Row::Zero();
   for (int k = 0; k < 3; ++k) {
     const V3 grad = kHr[static_cast<size_t>(k)] * gr_up + kHs[static_cast<size_t>(k)] * gs_up;
-    omega.segment<3>(6 * k) = 0.5 * g.n.cross(grad).transpose();
+    omega.segment<3>(6 * k) = 0.5 * g.n_ref.cross(grad).transpose();
   }
   for (int k = 0; k < 3; ++k) {
     Row diff = -omega;
-    diff.segment<3>(6 * k + 3) += g.n.transpose();
+    diff.segment<3>(6 * k + 3) += g.n_ref.transpose();
     K += ShellTria3::kDrillStabilisation * shear / 3.0 * diff.transpose() * diff;
   }
   return K;
@@ -307,9 +321,9 @@ KE full_stiffness(const Geometry &g) {
 
 Eigen::Matrix<double, 18, 18> offset_transform(const Geometry &g) {
   Eigen::Matrix<double, 18, 18> W = Eigen::Matrix<double, 18, 18>::Identity();
-  if (g.offset.squaredNorm() != 0.0)
-    for (int k = 0; k < 3; ++k)
-      W.block<3, 3>(6 * k, 6 * k + 3) = -skew(g.offset);
+  for (int k = 0; k < 3; ++k)
+    if (g.offset[static_cast<size_t>(k)].squaredNorm() != 0.0)
+      W.block<3, 3>(6 * k, 6 * k + 3) = -skew(g.offset[static_cast<size_t>(k)]);
   return W;
 }
 
@@ -320,9 +334,11 @@ std::array<NodeId, 3> tria_nodes(const ElementData &data) {
   return {data.nodes[0], data.nodes[1], data.nodes[2]};
 }
 
-/// Thermal load in the full 20 DOFs (reference-surface).
+/// Thermal load in the full 20 DOFs (reference-surface): grid temperatures
+/// of the reference surface plus a uniform through-thickness gradient.
 Eigen::Matrix<double, NE, 1> full_thermal(const Geometry &g,
-                                          std::span<const double> temps, double t_ref) {
+                                          std::span<const double> temps, double t_ref,
+                                          double gradient) {
   Eigen::Matrix<double, NE, 1> f = Eigen::Matrix<double, NE, 1>::Zero();
   for (const QuadPt &q : quadrature()) {
     const auto h = hfun(q.r, q.s);
@@ -331,13 +347,15 @@ Eigen::Matrix<double, NE, 1> full_thermal(const Geometry &g,
       T += h[static_cast<size_t>(k)] *
            (temps.empty() ? t_ref : temps[static_cast<size_t>(k)]);
     const double dT = T - t_ref;
-    if (dT == 0.0)
+    if (dT == 0.0 && gradient == 0.0)
       continue;
     const PointB p = point_b(g, q.r, q.s);
     const ShellSection sec = section_at(g, p);
     const ThermalResultants tr = thermal_resultants(g, sec, p);
-    f += q.w * p.frame.dA * dT *
-         (p.Be.transpose() * tr.N + p.Bk.transpose() * tr.M + p.Bg.transpose() * tr.Q);
+    f += q.w * p.frame.dA *
+         (dT * (p.Be.transpose() * tr.N + p.Bk.transpose() * tr.M +
+                p.Bg.transpose() * tr.Q) +
+          gradient * (p.Be.transpose() * sec.gradient_N + p.Bk.transpose() * sec.gradient_M));
   }
   return f;
 }
@@ -397,9 +415,14 @@ LocalKe ShellTria3::mass_matrix() const {
 
 LocalFe ShellTria3::thermal_load(std::span<const double> temperatures,
                                  double t_ref) const {
+  return thermal_load(temperatures, t_ref, 0.0);
+}
+
+LocalFe ShellTria3::thermal_load(std::span<const double> temperatures, double t_ref,
+                                 double gradient) const {
   const Geometry g = build_geometry(data_, model_);
   const KE K = full_stiffness(g);
-  const Eigen::Matrix<double, NE, 1> f = full_thermal(g, temperatures, t_ref);
+  const Eigen::Matrix<double, NE, 1> f = full_thermal(g, temperatures, t_ref, gradient);
   const Eigen::Matrix<double, 18, 2> Kcb = K.topRightCorner<18, 2>();
   const Eigen::Matrix2d Kbb = K.bottomRightCorner<2, 2>();
   const Eigen::Matrix<double, 18, 1> fc =
@@ -420,7 +443,8 @@ std::vector<EqIndex> ShellTria3::global_dof_indices(const DofMap &dof_map) const
 
 std::array<ShellPointResponse, 4>
 ShellTria3::recover(std::span<const double> global_displacements,
-                    std::span<const double> temperatures, double t_ref) const {
+                    std::span<const double> temperatures, double t_ref,
+                    double gradient) const {
   if (global_displacements.size() != NUM_DOFS)
     throw SolverError(std::format("CTRIA3 {}: expected 18 displacements, got {}",
                                   eid_.value, global_displacements.size()));
@@ -432,7 +456,7 @@ ShellTria3::recover(std::span<const double> global_displacements,
   u.head<18>() = offset_transform(g) * ug;
   // Bubble rotations from the condensed equations.
   const KE K = full_stiffness(g);
-  const Eigen::Matrix<double, NE, 1> f = full_thermal(g, temperatures, t_ref);
+  const Eigen::Matrix<double, NE, 1> f = full_thermal(g, temperatures, t_ref, gradient);
   const Eigen::Matrix2d Kbb = K.bottomRightCorner<2, 2>();
   u.tail<2>() = bubble_inverse(Kbb) * (f.tail<2>() - K.bottomLeftCorner<2, 18>() * u.head<18>());
 
@@ -450,9 +474,10 @@ ShellTria3::recover(std::span<const double> global_displacements,
     out.membrane_strain = p.Be * u;
     out.curvature = p.Bk * u;
     out.transverse_shear_strain = p.Bg * u;
-    out.membrane_resultant =
-        sec.A * out.membrane_strain + sec.B * out.curvature - tr.N * dT;
-    out.bending_moment = sec.B * out.membrane_strain + sec.D * out.curvature - tr.M * dT;
+    out.membrane_resultant = sec.A * out.membrane_strain + sec.B * out.curvature -
+                             tr.N * dT - sec.gradient_N * gradient;
+    out.bending_moment = sec.B * out.membrane_strain + sec.D * out.curvature - tr.M * dT -
+                         sec.gradient_M * gradient;
     out.transverse_shear = sec.T * out.transverse_shear_strain - tr.Q * dT;
     out.thickness = p.thickness;
     return out;

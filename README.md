@@ -43,8 +43,9 @@ independent comparisons.
 - **Shells**: CQUAD4 is the MITC4+/D continuum shell (Ko, Bathe & Zhang 2025) and CTRIA3
   the MITC3+ shell (Lee, Lee & Bathe 2014), with six DOFs per grid, shared grid directors
   (averaged within the `PARAM,SNORM` fold angle, default 20°, or given by SNORM cards),
-  warped and curved geometry, transverse shear, ZOFFS, T1-T4 and TFLAG, THETA/MCID material
-  axes, and thermal loads. See
+  warped and curved geometry, transverse shear, ZOFFS (along the grid directors), T1-T4 and
+  TFLAG, THETA/MCID material axes (MCID 0 is basic), and thermal loads, including PSHELL MID4
+  thermal coupling. See
   [SHELL_BENCHMARKS.md](SHELL_BENCHMARKS.md).
 - **Solids**: CHEXA8 is the Q1/E21 enhanced assumed strain hexahedron, the same element as
   MYSTRAN's, which it reproduces to print precision; `PSOLID ISOP = FULL` selects full
@@ -59,8 +60,10 @@ independent comparisons.
 - **CBAR**: pin flags PA/PB, offsets WA/WB with OFFT `GGG`/`BGG`, BAROR defaults.
 - **Scalar points**: SPOINT, or implied by a CELASi/CMASSi with a blank component; usable in
   springs, masses, SPC, MPC, SLOAD, TEMP and heat transfer.
-- **Loads**: FORCE, MOMENT, SLOAD, TEMP/TEMPD, PLOAD, PLOAD1 (CBAR/CBEAM), PLOAD2, PLOAD4,
-  GRAV, ACCEL1; QBDY1, QBDY2, QHBDY, QVECT and QVOL in heat transfer.
+- **Loads**: FORCE, MOMENT, SLOAD, TEMP/TEMPD, TEMPP1 (CTRIA3; on CQUAD4 only TBAR, TPRIME is
+  reported as not applied), PLOAD, PLOAD1 (CBAR/CBEAM), PLOAD2, PLOAD4, GRAV, ACCEL1, RFORCE;
+  QBDY1, QBDY2, QHBDY, QVECT and QVOL in heat transfer.  A load or temperature card that is
+  read but not applied (RFORCE1, TEMPP2, ...) gets a fatal message in every subcase selecting it.
 - **Constraints**: SPC, SPC1, GRID PS, MPC/MPCADD, RBE2, RBE3, and Nastran's AUTOSPC at every
   grid (`PARAM,EPZERO`, `PARAM,AUTOSPC,NO`). RBE3 takes `UM` (the complete dependent set, as
   many components as REFC) and `ALPHA`/`TREF`: in statics the independent grids' motion is

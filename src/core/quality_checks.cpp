@@ -426,6 +426,10 @@ void remap_node(Model& model, NodeId old_id, NodeId keep_id) {
                 remap_vec(l.nodes);
             else if constexpr (std::is_same_v<T, Accel1Load>)
                 remap_vec(l.nodes);
+            else if constexpr (std::is_same_v<T, RforceLoad>) {
+                if (l.grid.value != 0)
+                    remap(l.grid);
+            }
         }, load);
     }
     for (auto& rbe2 : model.rbe2s) {
